@@ -1,0 +1,100 @@
+"""Data models shared across Teletran: candidates, POC records, and ledger entries.
+
+See MultiPOCAgent.prd §12 for the schema these models implement.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import Enum
+from typing import Optional
+
+from pydantic import BaseModel, Field
+
+CURRENT_SCHEMA_VERSION = 1
+
+
+class POCStatus(str, Enum):
+    """Lifecycle states from MultiPOCAgent.prd §7."""
+
+    PENDING = "pending"
+    SCORED = "scored"
+    REJECTED = "rejected"
+    GREENLIT = "greenlit"
+    IN_PROGRESS = "in-progress"
+    NEEDS_ATTENTION = "needs-attention"
+    COMPLETED_PASS = "completed-pass"
+    COMPLETED_FAIL = "completed-fail"
+    INCONCLUSIVE = "inconclusive"
+    KILLED_EARLY = "killed-early"
+
+
+class Candidate(BaseModel):
+    """A raw, unscored item surfaced by the Collector (PRD §12.2)."""
+
+    id: str
+    title: str
+    source: str
+    first_seen_at: datetime
+    last_seen_at: datetime
+    summary: str = ""
+
+
+class ScoreBreakdown(BaseModel):
+    """A single scoring pass against the rubric (PRD §9)."""
+
+    relevance: float
+    impact: float
+    feasibility: float
+    time_to_signal: float
+    weighted_total: float
+    rationale: str
+
+
+class ScoreHistoryEntry(BaseModel):
+    """One entry in a ledger entry's score_history (PRD §12.4)."""
+
+    date: datetime
+    weights_used: dict[str, float]
+    score: ScoreBreakdown
+
+
+class LedgerEntry(BaseModel):
+    """Persistent memory for one candidate/POC, sharded one file per id (PRD §12.4, §13.1)."""
+
+    schema_version: int = CURRENT_SCHEMA_VERSION
+    id: str
+    title: str
+    normalized_title: str
+    source: Optional[str] = None
+    first_seen_at: datetime
+    last_seen_at: datetime
+    status: POCStatus = POCStatus.PENDING
+    score_history: list[ScoreHistoryEntry] = Field(default_factory=list)
+    decision_reason: Optional[str] = None
+    cooldown_until: Optional[datetime] = None
+    prd_path: Optional[str] = None
+    branch: Optional[str] = None
+
+
+class POCRecord(BaseModel):
+    """The per-POC PRD (PRD §12.3)."""
+
+    schema_version: int = CURRENT_SCHEMA_VERSION
+    id: str
+    title: str
+    source: str
+    hypothesis: str = ""
+    relevance_rationale: str = ""
+    references: list[str] = Field(default_factory=list)
+    score: Optional[ScoreBreakdown] = None
+    minimum_steps: str = ""
+    success_criteria: str = ""
+    kill_criteria: str = ""
+    estimated_effort: str = ""
+    branch: Optional[str] = None
+    status: POCStatus = POCStatus.PENDING
+    outcome_summary: Optional[str] = None
+    recommendation: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime

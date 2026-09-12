@@ -1,0 +1,45 @@
+"""Sharded ledger storage: one file per entry under poc-results/ledger/ (PRD §12.5, §13.1)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from .models import LedgerEntry
+
+
+def ledger_dir(repo_root: Path) -> Path:
+    return repo_root / "poc-results" / "ledger"
+
+
+def entry_path(repo_root: Path, entry_id: str) -> Path:
+    return ledger_dir(repo_root) / f"{entry_id}.yaml"
+
+
+def load_entry(repo_root: Path, entry_id: str) -> LedgerEntry | None:
+    path = entry_path(repo_root, entry_id)
+    if not path.exists():
+        return None
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return LedgerEntry.model_validate(data)
+
+
+def save_entry(repo_root: Path, entry: LedgerEntry) -> None:
+    path = entry_path(repo_root, entry.id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        yaml.safe_dump(entry.model_dump(mode="json"), sort_keys=False),
+        encoding="utf-8",
+    )
+
+
+def list_entries(repo_root: Path) -> list[LedgerEntry]:
+    directory = ledger_dir(repo_root)
+    if not directory.exists():
+        return []
+    entries = []
+    for file in sorted(directory.glob("*.yaml")):
+        data = yaml.safe_load(file.read_text(encoding="utf-8"))
+        entries.append(LedgerEntry.model_validate(data))
+    return entries

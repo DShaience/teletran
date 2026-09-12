@@ -1,0 +1,59 @@
+"""Product config (poc-mas.yaml) loading and saving. See MultiPOCAgent.prd §12.1."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+import yaml
+from pydantic import BaseModel, Field
+
+from .models import CURRENT_SCHEMA_VERSION
+
+DEFAULT_CONFIG_FILENAME = "poc-mas.yaml"
+
+DEFAULT_RUBRIC_WEIGHTS = {
+    "relevance": 1.0,
+    "impact": 1.5,
+    "feasibility": 1.0,
+    "time_to_signal": 1.0,
+}
+
+
+class SourceConfig(BaseModel):
+    """Per-source override, including credential indirection (PRD §18 — no secrets in config)."""
+
+    token_env: Optional[str] = None
+
+
+class ProductConfig(BaseModel):
+    """The structured half of product config; context_docs carries the narrative half (PRD §12.1)."""
+
+    schema_version: int = CURRENT_SCHEMA_VERSION
+    product_name: str
+    description: str = ""
+    domain_tags: list[str] = Field(default_factory=list)
+    tech_stack: list[str] = Field(default_factory=list)
+    repo_location: str = "."
+    base_branch: str = "main"
+    known_constraints: list[str] = Field(default_factory=list)
+    known_gaps: list[str] = Field(default_factory=list)
+    exclusions: list[str] = Field(default_factory=list)
+    context_docs: list[str] = Field(default_factory=list)
+    rubric_weights: dict[str, float] = Field(
+        default_factory=lambda: dict(DEFAULT_RUBRIC_WEIGHTS)
+    )
+    sources: dict[str, SourceConfig] = Field(default_factory=dict)
+    reviewers: list[str] = Field(default_factory=list)
+
+
+def load_config(path: Path) -> ProductConfig:
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return ProductConfig.model_validate(data)
+
+
+def save_config(config: ProductConfig, path: Path) -> None:
+    path.write_text(
+        yaml.safe_dump(config.model_dump(mode="json"), sort_keys=False),
+        encoding="utf-8",
+    )

@@ -1,0 +1,65 @@
+"""Teletran CLI entrypoints: init / serve / collect (PRD §17)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import typer
+
+from .config import DEFAULT_CONFIG_FILENAME, ProductConfig, save_config
+from .ledger import ledger_dir
+
+app = typer.Typer(help="Teletran -- a POC-capable multi-agent system.")
+
+
+@app.command()
+def init(
+    path: Path = typer.Option(Path("."), "--path", help="Repo root to scaffold Teletran into."),
+    product_name: str = typer.Option(..., "--product-name", help="Name of the product Teletran will watch."),
+) -> None:
+    """Scaffold poc-mas.yaml, poc-results/, and the ledger directory."""
+    repo_root = path.resolve()
+    repo_root.mkdir(parents=True, exist_ok=True)
+    config_path = repo_root / DEFAULT_CONFIG_FILENAME
+
+    if config_path.exists():
+        typer.echo(f"{config_path} already exists -- leaving it untouched.")
+    else:
+        config = ProductConfig(product_name=product_name)
+        save_config(config, config_path)
+        typer.echo(f"Created {config_path}")
+
+    ledger_directory = ledger_dir(repo_root)
+    ledger_directory.mkdir(parents=True, exist_ok=True)
+    keep_file = ledger_directory / ".gitkeep"
+    if not keep_file.exists():
+        keep_file.touch()
+
+    collector_log = repo_root / "poc-results" / "collector.log"
+    collector_log.parent.mkdir(parents=True, exist_ok=True)
+    if not collector_log.exists():
+        collector_log.touch()
+
+    typer.echo(f"Teletran scaffolded at {repo_root}")
+
+
+@app.command()
+def serve() -> None:
+    """Run the Teletran MCP server (not yet implemented -- see ImplementationPlan.prd Phase 3)."""
+    typer.echo("teletran serve is not implemented yet -- see ImplementationPlan.prd, Phase 3.")
+    raise typer.Exit(code=1)
+
+
+@app.command()
+def collect() -> None:
+    """Run one Collector cycle (not yet implemented -- see ImplementationPlan.prd Phase 1)."""
+    typer.echo("teletran collect is not implemented yet -- see ImplementationPlan.prd, Phase 1.")
+    raise typer.Exit(code=1)
+
+
+def main() -> None:
+    app()
+
+
+if __name__ == "__main__":
+    main()
