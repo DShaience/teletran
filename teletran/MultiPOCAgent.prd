@@ -99,6 +99,14 @@ by the agent the human already has open, in its own context — which is also wh
 makes this a genuine MAS rather than one agent wearing different hats: each role
 gets a separate context/session with only the resources and tools it needs.
 
+**Semantic dedup is an Analyst responsibility, not a Collector one.** The
+Collector's own dedup (§12.2) is mechanical — title/URL matching — and will have
+false negatives (the same idea resurfacing from a different source weeks later).
+Before scoring a new candidate, the driving agent checks it against
+`poc-mas://ledger` for likely duplicates using its own judgment. This is what
+actually protects the "don't re-litigate rejected ideas" goal; the Collector's
+pass alone isn't strong enough to carry that on its own.
+
 ## 7. POC Lifecycle (state machine)
 
 ```
@@ -132,7 +140,7 @@ pending → scored → greenlit → in-progress → completed-pass
 
 ## 9. Ranking Rubric
 
-- Dimensions: **relevance**, **impact**, **feasibility/complexity** (inverse），
+- Dimensions: **relevance**, **impact**, **feasibility/complexity** (inverse),
   **time-to-signal**.
 - Weights are configurable per product; **default profile favors impact**.
 - Each score is accompanied by a written rationale — never a bare number — so a
@@ -222,11 +230,13 @@ Lives on the base branch, **separate from `poc/*` code branches on purpose**:
 
 ```
 poc-results/
-  ledger.yaml
+  ledger/
+    <id>.yaml         (one entry per candidate/POC — sharded for git-friendly
+                        diffs and low write-conflict surface; see §13.1)
   collector.log
   <id>/
     report.md        (the outcome half of the per-POC PRD)
-    run-state.json    (resume checkpoint — see §14)
+    run-state.json    (resume checkpoint — see §15)
 ```
 
 Deleting every `poc/*` branch never touches this directory — discarding all the
@@ -245,11 +255,49 @@ memory system later without touching the rest of the design.
 - **No auto-delete, ever** — branches are kept (pass, fail, or killed-early) as
   evidence or a seed for later; pruning is a manual human decision.
 
+### 13.1 Commit Protocol
+
+Teletran writes files to disk immediately on every tool call. It does **not**
+git-commit on every write — that would spam history and widen the window for
+write races between the Collector and a driving-agent session. Instead, Teletran
+commits its own bookkeeping (ledger, reports) at defined checkpoints only: after
+`report_outcome`, and after each Collector run. The Builder's own commits on the
+`poc/<id>` branch are unaffected by this — those happen per-step as the driving
+agent works, using its own native git tooling, and are the real anchor for
+resume (see §15).
+
+### 13.2 Git Is Optional, Strongly Recommended
+
+The `poc-results/` memory store (ledger, reports) is plain files and works
+identically with or without git. Branch-based isolation for the Builder,
+however, is inherently a git feature. If git is unavailable or disabled,
+Teletran falls back to directory-based isolation — a copied workspace per POC
+under `.teletran/workspaces/<id>/` — preserving the same non-destructive rules
+(never touches the main working copy, never auto-deleted), just without git's
+diffing/history for free. Using git is strongly recommended; going without it
+is a supported but strictly weaker mode.
+
 ## 14. Builder Guardrails
 
-- **Hard budget per POC** (time and/or cost, from config or a global default),
-  enforced by the orchestration layer — exceeding it forces a stop and an
-  `inconclusive`/over-budget report, not silent continuation.
+Teletran has no process control over the driving agent — it runs in its own
+session, on its own subscription. So these guardrails are **checkpoint-gated
+and advisory, not enforced**: Teletran can make drift visible and require an
+honest self-report, but it cannot forcibly stop a runaway session mid-flight.
+That's a materially weaker guarantee than "enforced," and worth stating plainly
+rather than implying otherwise.
+
+- **Budget tracking** (time and/or cost, from config or a global default) via
+  `start_build_checkpoint` — once a POC's declared budget is exceeded, further
+  checkpoints are flagged `over-budget` in the ledger. The driving agent's own
+  instructions are what tell it to stop and report at that point.
+- **Introspection self-check** — every `start_build_checkpoint` call carries a
+  lightweight self-report from the driving agent: still on-track toward the
+  hypothesis/success criteria? using sampling/EDA rather than brute-force
+  reading raw data volumes (e.g. not reading entire image sets directly)? any
+  deviation, and why? A reported deviation (or a checkpoint that's overdue)
+  flips the POC to a `needs-attention` state, surfaced the same passive way as
+  everything else (§10) — this is a nudge/visibility mechanism, not a hard
+  stop.
 - **Scope lock** — only the POC's own branch; never the base branch, never
   another POC's branch.
 - **No destructive git ops** — no force-push, no history rewrite, no deleting
@@ -274,6 +322,15 @@ memory system later without touching the rest of the design.
   `poc-results/<id>/run-state.json` (current phase, last completed step, last
   commit hash). Re-running a build after any interruption resumes from the
   last completed checkpoint instead of restarting.
+- **Durability note**: resume depends on files being written to disk, not on
+  them being git-committed (see §13.1) — a crash loses in-memory state, not
+  files already flushed. The real anchor for Builder resume is the POC's own
+  commit history on `poc/<id>`, which is unaffected by how often Teletran
+  commits its own bookkeeping on the base branch. The only edge case this
+  doesn't cover is losing the working tree itself before a checkpoint commit
+  lands (fresh clone, different machine) — an accepted trade-off rather than
+  something engineered around, given resume is primarily about surviving rate
+  limits/token exhaustion within the same session, not infra loss.
 - **Failure classification**:
   - *Transient* (rate limit / token exhaustion mid-call) → retry with backoff,
     same checkpoint, not a crash.
@@ -299,8 +356,10 @@ memory system later without touching the rest of the design.
 - `submit_score(candidate_id, scores, rationale, references)`
 - `greenlight(id, notes?)` — also creates the POC branch
 - `reject(id, reason)` — updates the ledger, optional cooldown
-- `start_build_checkpoint(id, step)` — resume-state bookkeeping only; the agent
-  does the actual coding with its own tools
+- `start_build_checkpoint(id, step, self_check: {on_track, resource_trend,
+  data_handling_note, deviation?})` — resume-state bookkeeping plus the
+  introspection self-report from §14; the agent does the actual coding with
+  its own tools
 - `report_outcome(id, status, evidence, summary, recommendation)`
 - `run_collector()` — same model-free scan the scheduled job runs, callable
   ad hoc
@@ -315,7 +374,21 @@ memory system later without touching the rest of the design.
   cron/Task Scheduler/GitHub Action invokes on whatever cadence the user's own
   infra sets (Teletran does not manage scheduling itself).
 
-## 18. Open Assumptions & Risks
+## 18. Security & Secrets
+
+- **Local/loopback only for v1.** `teletran serve` is not exposed over a
+  network. Its tool surface can create branches and commit to the repo, so
+  remote/multi-client MCP access is an explicit non-goal until there's a real
+  need for it — cheap to lock down now, expensive to retrofit later.
+- **No secrets in `poc-mas.yaml`.** The committed config holds only the *name*
+  of an environment variable to read a credential from (e.g.
+  `sources.github.token_env: GITHUB_TOKEN`), never the value itself. Collector
+  runs (local shell, cron, or CI) read the actual token from the environment
+  at runtime, so the config stays portable and safe to commit.
+- `teletran init` adds common local-secret file patterns (e.g. `.env`) to
+  `.gitignore` as a backstop.
+
+## 19. Open Assumptions & Risks
 
 - Assumes the user's chosen agent speaks MCP. Solid on Claude today; variable
   on the OpenAI side — treat as a risk to revisit, not a guarantee.
@@ -325,7 +398,7 @@ memory system later without touching the rest of the design.
 - Passive-only notification (§10) risks an unreviewed backlog if not paired
   with user discipline; revisit if this proves true in practice.
 
-## 19. Future Extensions (explicitly out of scope for v1)
+## 20. Future Extensions (explicitly out of scope for v1)
 
 - Portfolio mode (§11).
 - Active notification integrations (§10).
