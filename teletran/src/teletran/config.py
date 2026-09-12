@@ -24,6 +24,8 @@ class SourceConfig(BaseModel):
     """Per-source override, including credential indirection (PRD §18 — no secrets in config)."""
 
     token_env: Optional[str] = None
+    repo: Optional[str] = None
+    """GitHub 'owner/name' -- used by the repo_issues source to know which repo to watch."""
 
 
 class ProductConfig(BaseModel):
