@@ -36,9 +36,14 @@ def test_init_does_not_overwrite_existing_config(tmp_path: Path) -> None:
     assert config_path.read_text(encoding="utf-8") == "product_name: Existing\n"
 
 
-def test_serve_and_collect_report_not_implemented() -> None:
-    serve_result = runner.invoke(app, ["serve"])
-    collect_result = runner.invoke(app, ["collect"])
+def test_serve_reports_not_implemented() -> None:
+    result = runner.invoke(app, ["serve"])
 
-    assert serve_result.exit_code == 1
-    assert collect_result.exit_code == 1
+    assert result.exit_code == 1
+
+
+def test_collect_without_config_errors(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["collect", "--path", str(tmp_path)])
+
+    assert result.exit_code == 1
+    assert "poc-mas.yaml" in result.stdout
