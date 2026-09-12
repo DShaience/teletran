@@ -1,0 +1,333 @@
+# Teletran — Multi-Agent POC System
+
+## 1. Summary
+
+Teletran is a multi-agent system (MAS) that watches a product's field for relevant
+developments, proposes and ranks Proof-of-Concept (POC) candidates against that
+product, and — once a human greenlights a candidate — drives an isolated,
+budget-bounded attempt to find "signs of oil": the minimum evidence needed to know
+whether an idea is worth pursuing for real. Every attempt is isolated in its own
+branch; every conclusion (pass, fail, or inconclusive) is preserved as durable,
+queryable memory regardless of what happens to the code.
+
+Teletran is a **framework**, not a single-product tool: the product/field it watches
+is a config, not something baked into the system.
+
+## 2. Background / Problem Statement
+
+Teams building a product in a fast-moving field (new models, tools, papers,
+competitor moves) struggle to systematically notice which developments are worth a
+real look, and cheap validation ("does this actually work for us") tends to happen
+ad hoc or not at all. Teletran automates the noticing and ranking, keeps a human in
+control of what gets built, and turns "let's find out" into a repeatable,
+low-overhead loop instead of a one-off exercise.
+
+## 3. Goals
+
+- Continuously surface developments relevant to a specific product/field.
+- Rank candidates by relevance, impact, feasibility, and time-to-signal.
+- Keep a human firmly in control of what gets attempted (gated by default).
+- Run each attempt in isolation, cheaply, with an explicit stop condition.
+- Preserve the outcome — pass, fail, or inconclusive — as durable memory that
+  informs future ranking, independent of whether the underlying code is kept.
+- Avoid locking the system (or the user) into one AI provider/subscription.
+
+## 4. Non-Goals (v1)
+
+- Teletran does not deploy anything to production or ship features. A POC proving
+  "signs of oil" is a research result; promoting it to real work is a separate,
+  human-owned decision (no auto-merge, ever).
+- Teletran does not manage a portfolio of multiple products from one install (v1
+  is one product/repo per install — see §11).
+- Teletran does not implement its own sandboxed code-execution environment — it
+  delegates actual building to whatever coding agent/tooling the user already runs.
+- Teletran does not push notifications out-of-band in v1 (see §10).
+
+## 5. Architecture Overview
+
+Teletran is **not** an agent that calls an LLM API internally. It is a stateful
+**MCP server + a model-free scheduled collector**. The actual reasoning — judging
+relevance, scoring candidates, writing code, deciding what happened — is performed
+by whatever agent the user already runs against their own subscription (Claude
+Code, Claude.ai, ChatGPT/Codex, or any other MCP-capable agent). Teletran supplies
+structure, memory, and workflow; the user's own agent supplies intelligence.
+
+```
+ ┌─────────────────────────┐        schedule (cron / Task        ┌──────────────────────┐
+ │  Collector (model-free)  │◄────── Scheduler / GitHub Action) ──│  External scheduler   │
+ │  arXiv / GitHub / web /  │                                     │  (user's own infra)   │
+ │  repo issues → dedup     │                                     └──────────────────────┘
+ └────────────┬─────────────┘
+              │ writes
+              ▼
+ ┌─────────────────────────────────────────────────────────────────────────────┐
+ │                          Teletran MCP Server + Store                        │
+ │  resources: config, context-docs, rubric, pending candidates, ledger,       │
+ │             ranked-table, poc/{id}                                          │
+ │  tools: submit_score, greenlight, reject, start_build_checkpoint,           │
+ │         report_outcome, run_collector                                      │
+ │  store: poc-mas.yaml (config) · ledger · poc-results/ (durable memory)      │
+ └────────────┬──────────────────────────────────────────────────────────────┘
+              │ MCP (tools + resources)
+              ▼
+ ┌─────────────────────────────────────────────────────────────────────────────┐
+ │            The user's own agent/subscription ("the brain")                  │
+ │   Claude Code · Claude.ai · ChatGPT/Codex · any MCP-capable agent            │
+ │   reads resources → reasons → calls tools to score / greenlight / build /   │
+ │   report, using its own native coding & git tools for the Builder role      │
+ └─────────────────────────────────────────────────────────────────────────────┘
+```
+
+This resolves the "which provider" question by not needing one: no backend
+adapter to build or maintain per provider, no API key held by Teletran itself.
+The only assumption is that the user's agent of choice speaks MCP — true for
+Claude today; coverage on the OpenAI side is improving but should be treated as
+a stated assumption/risk, not a guarantee.
+
+## 6. Agent Roles
+
+| Role | Who performs it | Reasoning required? |
+|---|---|---|
+| **Collector** | Teletran's own scheduled job | No — mechanical fetch + dedup only |
+| **Analyst** (score/rank) | The user's driving agent, via `submit_score` | Yes |
+| **Gatekeeper** | The human, via the driving agent | Yes (human judgment) |
+| **Builder** | The user's driving agent, using its own coding/git tools | Yes |
+| **Reporter** | The user's driving agent, via `report_outcome` | Yes (summarizing) |
+
+Teletran itself never calls a model. Every role that needs judgment is performed
+by the agent the human already has open, in its own context — which is also what
+makes this a genuine MAS rather than one agent wearing different hats: each role
+gets a separate context/session with only the resources and tools it needs.
+
+## 7. POC Lifecycle (state machine)
+
+```
+pending → scored → greenlit → in-progress → completed-pass
+                 ↘ rejected              ↘ completed-fail
+                                          ↘ inconclusive
+                                          ↘ killed-early
+```
+
+- `pending` — raw candidate from the Collector, not yet scored.
+- `scored` — the driving agent has submitted a rubric score; appears in the
+  ranked table awaiting a human decision.
+- `rejected` — human declined; ledger records `decision_reason` (and optionally
+  `cooldown_until`) so the same idea isn't re-surfaced without new information.
+- `greenlit` — human approved; a `poc/<id>-<slug>` branch is created.
+- `in-progress` — Builder is working; checkpointed via `start_build_checkpoint`.
+- `completed-pass` / `completed-fail` / `inconclusive` — Builder finished; outcome
+  and evidence recorded via `report_outcome`.
+- `killed-early` — the POC's own pre-declared kill criteria (or a hard budget
+  limit) triggered a stop before completion.
+
+## 8. Gating & Autonomy
+
+- **Always gated by default.** Nothing is built without an explicit human
+  greenlight from the ranked table.
+- Configurable via flags, with the always-gated mode strongly recommended:
+  - `max_pocs_to_greenlight` — cap on concurrent/per-cycle greenlights.
+  - `auto_mode: false` (default) — if enabled, Teletran should visibly warn this
+    is not recommended. Auto mode is intentionally conservative: a high score
+    threshold and a small `top_n`, so it only ever auto-picks the clearest cases.
+
+## 9. Ranking Rubric
+
+- Dimensions: **relevance**, **impact**, **feasibility/complexity** (inverse），
+  **time-to-signal**.
+- Weights are configurable per product; **default profile favors impact**.
+- Each score is accompanied by a written rationale — never a bare number — so a
+  human can sanity-check the reasoning, not just trust a total.
+- Every score is stamped with the weights used at the time (`score_history`),
+  since weights may change over the life of the ledger and comparisons across
+  time need that context.
+
+## 10. Notification Stance (v1)
+
+**Passive only.** The pending queue and ranked table simply exist; the human
+checks them when they open a session with their agent. No email/Slack/webhook
+integration in v1 — deliberately deferred rather than building an integration
+before it's clear it's needed. The Collector still logs every run (including
+failures) to `poc-results/collector.log` so a silent cron failure remains
+inspectable even without active notification.
+
+## 11. Scope: Single Product per Install
+
+One Teletran install = one product, one repo, one config, one ledger — matching
+the pip-install-per-repo pattern (similar to tools like `pre-commit`). A team
+covering multiple products installs Teletran multiple times. Portfolio mode
+(one install, multiple product configs/ledgers, cross-product view) is a
+plausible future extension, not v1.
+
+## 12. Data Contracts
+
+### 12.1 Product Config (`poc-mas.yaml`, repo-local)
+
+Structured fields used for cheap, mechanical filtering — kept deliberately
+small:
+
+- `product_name`, one-line `description`
+- `domain_tags` — e.g. `["computer vision", "object detection", "edge inference"]`
+- `tech_stack`
+- `repo_location`, `base_branch` (default `main`; teams may point this at `develop`)
+- `known_constraints` — latency budget, hardware targets, compliance, cost ceiling
+- `known_gaps` — explicit backlog/pain points; feeds the repo-issues source and
+  relevance scoring directly
+- `exclusions` — explicitly out-of-bounds areas
+- `context_docs` — **list of paths to full PRD/strategy documents** (like this
+  one) that the driving agent reads in full for judgment calls that can't be
+  reduced to tags. This is what keeps the structured config from being too thin
+  to support good relevance/impact judgments.
+- optional overrides: `rubric_weights`, extra `sources`
+- `reviewers` — optional; defaults to whoever runs the review command. Only
+  needed if a team wants named reviewers surfaced.
+- `schema_version` — for forward-compatible format changes.
+
+### 12.2 Candidate (pending, pre-score)
+
+- `id`, `title`, `source` (link), `first_seen_at`, `last_seen_at`
+- raw excerpt/summary from the Collector (no judgment applied)
+
+### 12.3 Per-POC PRD
+
+- `id` (e.g. `POC-2026W37-03`), `title`, `source`
+- `hypothesis` — "if we do X, we expect Y"
+- `relevance_rationale` — why this matters to *this* product
+- `references` — links, articles, repos, papers
+- `score_breakdown` — relevance / impact / feasibility / time-to-signal, weighted
+  total, plus rationale text
+- `minimum_steps` — the actual validation plan
+- `success_criteria` — explicit, falsifiable "signs of oil"
+- `kill_criteria` — stop condition, checked *during* the build
+- `estimated_effort` — time/cost budget
+- `branch` — link
+- `status` — per the lifecycle in §7
+- `outcome_summary`, `recommendation` (promote / revisit later / drop / needs
+  bigger POC) — filled by the Reporter step
+- timestamps
+
+### 12.4 Ledger Entry (persistent memory across all runs)
+
+- `id`, normalized title (for fuzzy dedup against future scans)
+- `first_seen_at` / `last_seen_at`
+- `status`, `score_history` (list of `{date, weights_used, score, rationale}`)
+- `decision_reason` — why rejected/killed; checked before ever re-suggesting
+  the same idea
+- `cooldown_until` — optional, for "not now" vs. permanent "no"
+- links: source, PRD, branch(es)
+- `schema_version`
+
+### 12.5 `poc-results/` Directory (durable memory, decoupled from code)
+
+Lives on the base branch, **separate from `poc/*` code branches on purpose**:
+
+```
+poc-results/
+  ledger.yaml
+  collector.log
+  <id>/
+    report.md        (the outcome half of the per-POC PRD)
+    run-state.json    (resume checkpoint — see §14)
+```
+
+Deleting every `poc/*` branch never touches this directory — discarding all the
+experimental code and keeping the memory of what was learned are independent
+operations. This also leaves room for swapping the backing store for a richer
+memory system later without touching the rest of the design.
+
+## 13. Branch & Repo Workflow
+
+- Base branch is configurable (`base_branch`, default `main`); all
+  Teletran-authored docs/ledger updates target it.
+- Each greenlit POC gets `poc/<id>-<slug>`; the Builder never touches the base
+  branch.
+- **No auto-merge, ever** — a POC proving signs of oil is evidence, not
+  shippable code.
+- **No auto-delete, ever** — branches are kept (pass, fail, or killed-early) as
+  evidence or a seed for later; pruning is a manual human decision.
+
+## 14. Builder Guardrails
+
+- **Hard budget per POC** (time and/or cost, from config or a global default),
+  enforced by the orchestration layer — exceeding it forces a stop and an
+  `inconclusive`/over-budget report, not silent continuation.
+- **Scope lock** — only the POC's own branch; never the base branch, never
+  another POC's branch.
+- **No destructive git ops** — no force-push, no history rewrite, no deleting
+  other branches.
+- **No real-world side effects** — no production systems, no real
+  payments/emails/deploys; POCs run in isolated/dev environments only.
+- **Least-privilege credentials** — only what the config explicitly grants for
+  that POC's declared needs.
+- **Dependency flagging** — anything requiring a new paid API or heavy
+  dependency must surface *before* greenlight (as part of feasibility scoring),
+  not be discovered mid-build.
+- **Full audit trail** — every commit plus a build log attached to the PRD, so
+  a human can review what happened without re-running it.
+
+## 15. Resume After Crash / Rate Limit / Token Exhaustion
+
+- **Scanner/Analyst-equivalent steps** — coarse, phase-level checkpoints;
+  cheap enough to redo, but outputs (`candidates.json`, ranked table) persist
+  as soon as each phase finishes.
+- **Builder** — fine-grained: every meaningful sub-step (each commit) is a
+  checkpoint via `start_build_checkpoint`, recorded in
+  `poc-results/<id>/run-state.json` (current phase, last completed step, last
+  commit hash). Re-running a build after any interruption resumes from the
+  last completed checkpoint instead of restarting.
+- **Failure classification**:
+  - *Transient* (rate limit / token exhaustion mid-call) → retry with backoff,
+    same checkpoint, not a crash.
+  - *Budget exhausted* (the guardrail in §14) → not a crash; a normal
+    `inconclusive`/over-budget outcome, reported as such.
+  - *Hard failure* (an actual bug/exception) → halt and surface to the human
+    rather than looping indefinitely.
+
+## 16. MCP Contract
+
+### Resources (read-only)
+
+- `poc-mas://config`
+- `poc-mas://context-docs/*`
+- `poc-mas://rubric`
+- `poc-mas://candidates/pending`
+- `poc-mas://ledger`
+- `poc-mas://ranked-table`
+- `poc-mas://poc/{id}`
+
+### Tools (writes — Teletran records decisions the driving agent already made)
+
+- `submit_score(candidate_id, scores, rationale, references)`
+- `greenlight(id, notes?)` — also creates the POC branch
+- `reject(id, reason)` — updates the ledger, optional cooldown
+- `start_build_checkpoint(id, step)` — resume-state bookkeeping only; the agent
+  does the actual coding with its own tools
+- `report_outcome(id, status, evidence, summary, recommendation)`
+- `run_collector()` — same model-free scan the scheduled job runs, callable
+  ad hoc
+
+## 17. Packaging
+
+- `pip install teletran`
+- `teletran init` — scaffolds `poc-mas.yaml`, `poc-results/`, empty ledger in
+  the current repo.
+- `teletran serve` — runs the MCP server for an agent to connect to.
+- `teletran collect` — the model-free scanner; this is what an external
+  cron/Task Scheduler/GitHub Action invokes on whatever cadence the user's own
+  infra sets (Teletran does not manage scheduling itself).
+
+## 18. Open Assumptions & Risks
+
+- Assumes the user's chosen agent speaks MCP. Solid on Claude today; variable
+  on the OpenAI side — treat as a risk to revisit, not a guarantee.
+- Quality of ranking depends entirely on the driving agent's judgment at
+  scoring time — Teletran can't itself sanity-check a bad score, only store it
+  with its rationale for a human to catch.
+- Passive-only notification (§10) risks an unreviewed backlog if not paired
+  with user discipline; revisit if this proves true in practice.
+
+## 19. Future Extensions (explicitly out of scope for v1)
+
+- Portfolio mode (§11).
+- Active notification integrations (§10).
+- A richer memory backend behind `poc-results/` (the "memory palace" idea).
+- Auto-mode threshold tuning beyond a fixed conservative default.
