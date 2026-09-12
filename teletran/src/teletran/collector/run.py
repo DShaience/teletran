@@ -10,9 +10,17 @@ from ..ledger import list_entries, save_entry
 from ..models import LedgerEntry, POCStatus
 from .base import Source
 from .dedup import find_duplicate, normalize_title
+from .sources.arxiv import ArxivSource
 from .sources.github import GitHubSource
+from .sources.repo_issues import RepoIssuesSource
+from .sources.web import HackerNewsSource
 
-DEFAULT_SOURCES: list[Source] = [GitHubSource()]
+DEFAULT_SOURCES: list[Source] = [
+    GitHubSource(),
+    ArxivSource(),
+    RepoIssuesSource(),
+    HackerNewsSource(),
+]
 
 
 class CollectionResult:

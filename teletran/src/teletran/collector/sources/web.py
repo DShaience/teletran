@@ -1,0 +1,55 @@
+"""Web/news source: Hacker News, via its free public search API.
+
+Stands in for the PRD's "general web/news" source -- HN is explicitly named
+as a Tier-2 community-signal source in resources/skiils/WeeklySummary.md, and
+unlike arbitrary blog scraping it's a stable, documented, no-auth API.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import httpx
+
+from ...config import ProductConfig
+from ...models import Candidate
+
+HN_SEARCH_URL = "https://hn.algolia.com/api/v1/search_by_date"
+MAX_DOMAIN_TAGS_PER_QUERY = 3
+MAX_RESULTS = 15
+
+
+class HackerNewsSource:
+    name = "web"
+
+    def fetch(self, config: ProductConfig) -> list[Candidate]:
+        if not config.domain_tags:
+            return []
+
+        query = " ".join(config.domain_tags[:MAX_DOMAIN_TAGS_PER_QUERY])
+        params = {"query": query, "tags": "story", "hitsPerPage": MAX_RESULTS}
+
+        response = httpx.get(HN_SEARCH_URL, params=params, timeout=15.0)
+        response.raise_for_status()
+        payload = response.json()
+
+        now = datetime.now(timezone.utc)
+        candidates = []
+        for hit in payload.get("hits", []):
+            object_id = hit.get("objectID")
+            title = hit.get("title")
+            if not object_id or not title:
+                continue
+
+            url = hit.get("url") or f"https://news.ycombinator.com/item?id={object_id}"
+            candidates.append(
+                Candidate(
+                    id=f"hn--{object_id}",
+                    title=title,
+                    source=url,
+                    first_seen_at=now,
+                    last_seen_at=now,
+                    summary="",
+                )
+            )
+        return candidates
