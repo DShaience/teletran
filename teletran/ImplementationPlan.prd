@@ -1,0 +1,132 @@
+# Teletran — Implementation Plan
+
+Companion to [MultiPOCAgent.prd](./MultiPOCAgent.prd) (the requirements/architecture
+PRD). This document pins the tech stack and sequences the build so the first PR
+isn't making these calls ad hoc.
+
+## 1. Tech Stack
+
+- **Language: Python.** Matches the `pip install teletran` packaging decision
+  (§17 of the PRD) directly.
+- **Config & data models: `pydantic`.** Gives schema validation, serialization,
+  and a natural home for `schema_version` handling on the config/ledger/PRD
+  models for free.
+- **Config file format: YAML** — matches the already-named `poc-mas.yaml`.
+- **MCP server: the official `mcp` Python SDK**, stdio transport (matches
+  "local/loopback only for v1," PRD §18 — stdio has no network exposure by
+  construction, which is the cheapest possible way to satisfy that
+  requirement).
+- **CLI: `typer`** for `teletran init` / `serve` / `collect`.
+- **Git operations: shell out to the `git` CLI via `subprocess`**, not a
+  library like GitPython. Reasoning: it's what's actually installed and
+  configured on the user's machine (credentials, hooks, config all already
+  work), and it's a thinner dependency — worth revisiting only if
+  subprocess-shelling proves fragile in practice.
+- **HTTP/fetch for the Collector: `httpx`** (arXiv API, GitHub API, web
+  fetches).
+- **Testing: `pytest`.**
+- **Packaging: `pyproject.toml`**, built with `hatchling` (simple, PEP
+  621-native, no extra build-backend config for a project this size).
+
+## 2. Module Layout
+
+```
+teletran/
+  pyproject.toml
+  src/teletran/
+    cli.py              # init / serve / collect entrypoints
+    config.py           # pydantic models + poc-mas.yaml loader (incl. token_env
+                         # indirection, §18 of the PRD)
+    models.py           # Candidate, POC PRD, ScoreBreakdown, LedgerEntry, etc.
+    ledger.py           # sharded read/write: poc-results/ledger/<id>.yaml
+    rubric.py           # weighted-score math over agent-submitted scores
+    state.py            # run-state.json read/write; checkpoint + resume logic
+    git_ops.py           # branch create/checkout, commit protocol (§13.1),
+                         # workspace-copy fallback when git is disabled (§13.2)
+    collector/
+      base.py            # Source protocol every source implements
+      dedup.py           # mechanical title/URL dedup against the ledger
+      run.py             # orchestrates one collection cycle -> pending/
+      sources/
+        github.py
+        arxiv.py
+        repo_issues.py
+        web.py
+    mcp_server/
+      server.py          # wires resources + tools, stdio transport
+      resources.py       # config, context-docs, rubric, pending, ranked-table,
+                         # ledger, poc/{id}
+      tools.py           # submit_score, greenlight, reject,
+                         # start_build_checkpoint, report_outcome, run_collector
+  tests/
+```
+
+## 3. Phased Build Order
+
+Sequenced so each phase is independently demoable and the highest-risk piece
+(branch/build/resume) comes last, after everything it depends on is proven.
+
+**Phase 0 — Data layer & scaffolding**
+`pyproject.toml`, package skeleton, `config.py` + `models.py`, `teletran init`
+(scaffolds `poc-mas.yaml`, `poc-results/`, empty sharded ledger dir,
+`.gitignore` additions). No MCP, no collector yet — just prove config/ledger
+read-write works, with unit tests. Demoable: run `init`, inspect the scaffold
+by hand.
+
+**Phase 1 — Collector, one source**
+Pick GitHub first (structured API, and the same client logic is reusable for
+the "product's own repo/issues" source too). Implement `collector/base.py`,
+`dedup.py`, `run.py`, and `sources/github.py`; wire `teletran collect` to run
+a real cycle end-to-end — writes candidates as pending ledger entries, appends
+`collector.log`, follows the commit protocol (§13.1). Demoable: run `collect`
+against a real repo, inspect `poc-results/` by hand — no agent or MCP needed
+yet.
+
+**Phase 2 — Remaining sources**
+`arxiv.py`, `repo_issues.py`, `web.py` — each isolated behind the same `Source`
+interface from Phase 1, so these are independent/parallelizable.
+
+**Phase 3 — MCP server: read, then write**
+Resources first (`config`, `ledger`, `rubric`, `candidates/pending`,
+`ranked-table`) — a driving agent (e.g. a Claude Code session) can now at
+least *read* state. Then the write tools: `submit_score`, `greenlight`,
+`reject`. This closes the full Scan → Score → Gate loop end-to-end, manually,
+with a real agent. **This is the first genuinely useful milestone** — it's
+usable for real triage before any build automation exists.
+
+**Phase 4 — Build/checkpoint/resume machinery**
+`greenlight` creates the `poc/<id>` branch (or workspace-copy fallback per
+§13.2); `start_build_checkpoint` (with the introspection self-check payload)
+and `state.py`'s resume logic; `report_outcome` writes
+`poc-results/<id>/report.md`, updates the ledger, and commits on the base
+branch. Sequenced last deliberately — it's the highest-risk piece (crash
+recovery, checkpoint semantics, the `needs-attention` flow) and everything it
+needs (ledger, MCP tools, git ops) is already proven by Phase 3.
+
+**Phase 5 — Guardrails, polish, packaging**
+Budget/over-budget flagging, `needs-attention` surfacing, a `schema_version`
+mismatch policy (refuse to run on a newer schema than the installed version
+understands; explicit migration path for older ones), README, and real
+`pip install teletran` distribution polish.
+
+## 4. Testing Strategy
+
+Teletran itself never calls a model (PRD §5) — a genuinely useful property for
+testing: every module except the driving agent's own reasoning can be
+exercised without any LLM involved.
+
+- Unit tests per module: config parsing/validation, ledger shard read/write,
+  dedup matching, rubric weighted-sum math, commit-protocol timing.
+- One integration test per phase's "demoable" milestone: `init` →
+  mocked-source `collect` → simulated MCP tool calls (`submit_score` →
+  `greenlight` → `start_build_checkpoint` → `report_outcome`) → assert final
+  ledger/report state. No real network calls or real git remotes required.
+
+## 5. Open Decisions to Confirm Before Coding Starts
+
+- Confirm the official `mcp` Python SDK is the right fit once we actually look
+  at its API surface (resources/tools shape) — flagged as a checkpoint, not a
+  blocker, since the PRD's tool/resource contract (§16) was designed to be
+  SDK-agnostic.
+- Confirm GitHub as the first Collector source (reasoning above) rather than
+  arXiv — open to swapping if you have a different priority.
