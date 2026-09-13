@@ -13,14 +13,18 @@ how it's built.
 Not yet published to PyPI. In the virtualenv for the repo you want Teletran
 to watch (requires Python 3.10+):
 
-**From a local checkout of this repo** (works immediately, regardless of
-what's pushed to GitHub -- good for trying it right now):
+**From a local checkout of this repo** -- the reliable path, and the one to
+use unless you know you have GitHub access to this repo:
 
 ```
 pip install "E:\development\teletran\teletran"
 ```
 
-**From GitHub** (once the branch/commit you want is pushed to `origin`):
+(Point that at wherever your Teletran checkout lives; it's the directory
+containing `pyproject.toml`.)
+
+**From GitHub** -- only works if you can authenticate to the repo, which is
+**private today**, so an unauthenticated `pip install` from it will fail:
 
 ```
 pip install "git+https://github.com/DShaience/teletran.git@main#subdirectory=teletran"
@@ -45,7 +49,7 @@ pip install -e ".[dev]"
 
 ```
 cd /path/to/the/repo/you/want/teletran/to/watch
-pip install "git+https://github.com/DShaience/teletran.git@main#subdirectory=teletran"
+pip install "/path/to/your/teletran/checkout/teletran"
 teletran init --path . --product-name "My Product"
 # edit poc-mas.yaml: at least set domain_tags
 teletran collect --path .          # populate the ledger once, manually

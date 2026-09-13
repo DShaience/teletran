@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from .models import CURRENT_SCHEMA_VERSION, LedgerEntry, ensure_schema_version_supported
+from .util import validate_entry_id
 
 
 def ledger_dir(repo_root: Path) -> Path:
@@ -14,7 +15,7 @@ def ledger_dir(repo_root: Path) -> Path:
 
 
 def entry_path(repo_root: Path, entry_id: str) -> Path:
-    return ledger_dir(repo_root) / f"{entry_id}.yaml"
+    return ledger_dir(repo_root) / f"{validate_entry_id(entry_id)}.yaml"
 
 
 def load_entry(repo_root: Path, entry_id: str) -> LedgerEntry | None:

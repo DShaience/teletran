@@ -72,7 +72,7 @@ def test_commit_base_branch_commits_when_something_staged(tmp_path: Path) -> Non
     (tmp_path / "poc-results").mkdir()
     (tmp_path / "poc-results" / "note.txt").write_text("hello", encoding="utf-8")
 
-    git_ops.commit_base_branch(tmp_path, "test commit", ["poc-results"])
+    git_ops.commit_base_branch(tmp_path, "test commit", ["poc-results"], "main")
 
     log = subprocess.run(
         ["git", "log", "--oneline", "-1"], cwd=tmp_path, capture_output=True, text=True, check=True
@@ -83,7 +83,7 @@ def test_commit_base_branch_commits_when_something_staged(tmp_path: Path) -> Non
 def test_commit_base_branch_is_noop_when_nothing_changed(tmp_path: Path) -> None:
     _init_git_repo(tmp_path)
 
-    git_ops.commit_base_branch(tmp_path, "should not happen", ["README.md"])
+    git_ops.commit_base_branch(tmp_path, "should not happen", ["README.md"], "main")
 
     log = subprocess.run(
         ["git", "log", "--oneline"], cwd=tmp_path, capture_output=True, text=True, check=True
@@ -94,7 +94,7 @@ def test_commit_base_branch_is_noop_when_nothing_changed(tmp_path: Path) -> None
 def test_commit_base_branch_is_noop_for_missing_paths(tmp_path: Path) -> None:
     _init_git_repo(tmp_path)
 
-    git_ops.commit_base_branch(tmp_path, "should not error", ["does-not-exist"])
+    git_ops.commit_base_branch(tmp_path, "should not error", ["does-not-exist"], "main")
 
     log = subprocess.run(
         ["git", "log", "--oneline"], cwd=tmp_path, capture_output=True, text=True, check=True
@@ -114,7 +114,7 @@ def test_commit_base_branch_force_adds_paths_ignored_by_gitignore(tmp_path: Path
     (tmp_path / "poc-results").mkdir()
     (tmp_path / "poc-results" / "collector.log").write_text("a run happened", encoding="utf-8")
 
-    git_ops.commit_base_branch(tmp_path, "collector run", ["poc-results/collector.log"])
+    git_ops.commit_base_branch(tmp_path, "collector run", ["poc-results/collector.log"], "main")
 
     log = subprocess.run(
         ["git", "log", "--oneline", "-1"], cwd=tmp_path, capture_output=True, text=True, check=True
@@ -126,4 +126,22 @@ def test_commit_base_branch_is_noop_outside_git_repo(tmp_path: Path) -> None:
     (tmp_path / "poc-results").mkdir()
     (tmp_path / "poc-results" / "note.txt").write_text("hello", encoding="utf-8")
 
-    git_ops.commit_base_branch(tmp_path, "should not error", ["poc-results"])
+    git_ops.commit_base_branch(tmp_path, "should not error", ["poc-results"], "main")
+
+
+def test_commit_base_branch_refuses_when_head_is_not_on_base_branch(tmp_path: Path) -> None:
+    """A human switching branches in the main working tree must not cause Teletran
+    to quietly commit poc-results/ onto whatever happened to be checked out."""
+    _init_git_repo(tmp_path)
+    subprocess.run(["git", "checkout", "-q", "-b", "some-other-branch"], cwd=tmp_path, check=True)
+    (tmp_path / "poc-results").mkdir()
+    (tmp_path / "poc-results" / "note.txt").write_text("hello", encoding="utf-8")
+
+    status = git_ops.commit_base_branch(tmp_path, "should not land here", ["poc-results"], "main")
+
+    assert "NOT COMMITTED" in status
+    assert "some-other-branch" in status
+    log = subprocess.run(
+        ["git", "log", "--oneline"], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    assert "should not land here" not in log.stdout

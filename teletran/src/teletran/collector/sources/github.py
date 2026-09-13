@@ -8,7 +8,7 @@ value is sent as a bearer token (PRD §18: no secrets in poc-mas.yaml itself).
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -17,6 +17,8 @@ from ...models import Candidate
 
 GITHUB_SEARCH_URL = "https://api.github.com/search/repositories"
 MAX_DOMAIN_TAGS_PER_QUERY = 3
+RECENCY_WINDOW_DAYS = 180
+MIN_STARS = 25
 
 
 class GitHubSource:
@@ -33,10 +35,24 @@ class GitHubSource:
             if token:
                 headers["Authorization"] = f"Bearer {token}"
 
-        query_terms = " ".join(config.domain_tags[:MAX_DOMAIN_TAGS_PER_QUERY])
+        # Each tag is quoted as a phrase and OR'd. Joining them unquoted ANDs every
+        # bare word ("computer vision chromosome imaging" => five required words),
+        # which matches almost nothing and returns whatever incidental repos happen
+        # to contain them all.
+        phrases = " OR ".join(f'"{tag}"' for tag in config.domain_tags[:MAX_DOMAIN_TAGS_PER_QUERY])
+        created_after = (
+            datetime.now(timezone.utc) - timedelta(days=RECENCY_WINDOW_DAYS)
+        ).date().isoformat()
+        # in:name,description deliberately excludes readme -- readme matching pulls in
+        # "awesome list" repos that merely mention the term. created:/stars: make this
+        # a *new developments* feed: recently created work that already drew attention,
+        # rather than the same established libraries on every run.
         params = {
-            "q": f"{query_terms} in:name,description,readme",
-            "sort": "updated",
+            "q": (
+                f"{phrases} in:name,description "
+                f"created:>{created_after} stars:>={MIN_STARS}"
+            ),
+            "sort": "stars",
             "order": "desc",
             "per_page": 20,
         }

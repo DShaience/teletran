@@ -69,7 +69,8 @@ def collect(
     result = run_collection_cycle(repo_root, config)
     typer.echo(
         f"Collected: fetched={result.fetched} new={result.new} "
-        f"duplicates={result.duplicates} errors={len(result.errors)}"
+        f"duplicates={result.duplicates} skipped={result.skipped} "
+        f"errors={len(result.errors)}"
     )
     for error in result.errors:
         typer.echo(f"  ! {error}")

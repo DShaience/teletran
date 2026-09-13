@@ -7,10 +7,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .models import CURRENT_SCHEMA_VERSION, Checkpoint, RunState, SelfCheck, ensure_schema_version_supported
+from .util import validate_entry_id
 
 
 def run_state_path(repo_root: Path, poc_id: str) -> Path:
-    return repo_root / "poc-results" / poc_id / "run-state.json"
+    return repo_root / "poc-results" / validate_entry_id(poc_id) / "run-state.json"
 
 
 def load_run_state(repo_root: Path, poc_id: str) -> RunState | None:
