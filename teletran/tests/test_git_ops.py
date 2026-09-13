@@ -102,6 +102,26 @@ def test_commit_base_branch_is_noop_for_missing_paths(tmp_path: Path) -> None:
     assert log.stdout.count("\n") == 1
 
 
+def test_commit_base_branch_force_adds_paths_ignored_by_gitignore(tmp_path: Path) -> None:
+    """Regression test: a host repo's own .gitignore (e.g. a blanket '*.log' rule,
+    which this very project's .gitignore has) must not prevent Teletran from
+    committing its own poc-results/ bookkeeping."""
+    _init_git_repo(tmp_path)
+    (tmp_path / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    subprocess.run(["git", "add", ".gitignore"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "add gitignore"], cwd=tmp_path, check=True)
+
+    (tmp_path / "poc-results").mkdir()
+    (tmp_path / "poc-results" / "collector.log").write_text("a run happened", encoding="utf-8")
+
+    git_ops.commit_base_branch(tmp_path, "collector run", ["poc-results/collector.log"])
+
+    log = subprocess.run(
+        ["git", "log", "--oneline", "-1"], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    assert "collector run" in log.stdout
+
+
 def test_commit_base_branch_is_noop_outside_git_repo(tmp_path: Path) -> None:
     (tmp_path / "poc-results").mkdir()
     (tmp_path / "poc-results" / "note.txt").write_text("hello", encoding="utf-8")

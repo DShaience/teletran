@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .models import Checkpoint, RunState, SelfCheck
+from .models import CURRENT_SCHEMA_VERSION, Checkpoint, RunState, SelfCheck, ensure_schema_version_supported
 
 
 def run_state_path(repo_root: Path, poc_id: str) -> Path:
@@ -16,7 +17,9 @@ def load_run_state(repo_root: Path, poc_id: str) -> RunState | None:
     path = run_state_path(repo_root, poc_id)
     if not path.exists():
         return None
-    return RunState.model_validate_json(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
+    ensure_schema_version_supported(json.loads(text).get("schema_version", CURRENT_SCHEMA_VERSION), str(path))
+    return RunState.model_validate_json(text)
 
 
 def save_run_state(repo_root: Path, state: RunState) -> None:
