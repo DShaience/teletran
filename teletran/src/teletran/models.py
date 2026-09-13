@@ -75,6 +75,37 @@ class LedgerEntry(BaseModel):
     cooldown_until: Optional[datetime] = None
     prd_path: Optional[str] = None
     branch: Optional[str] = None
+    isolation_mode: Optional[str] = None  # "branch" or "workspace" -- PRD §13.2
+    isolation_path: Optional[str] = None
+    greenlit_at: Optional[datetime] = None
+    over_budget: bool = False
+    outcome_summary: Optional[str] = None
+    recommendation: Optional[str] = None
+
+
+class SelfCheck(BaseModel):
+    """The introspection self-report attached to every checkpoint (PRD §14)."""
+
+    on_track: bool
+    resource_trend: str = ""
+    data_handling_note: str = ""
+    deviation: Optional[str] = None
+
+
+class Checkpoint(BaseModel):
+    step: str
+    at: datetime
+    self_check: SelfCheck
+
+
+class RunState(BaseModel):
+    """Resume state for one POC's build, sharded at poc-results/<id>/run-state.json
+    (PRD §15). This is written to disk on every checkpoint regardless of git commit
+    cadence -- resume depends on the file existing, not on it being committed."""
+
+    schema_version: int = CURRENT_SCHEMA_VERSION
+    poc_id: str
+    checkpoints: list[Checkpoint] = Field(default_factory=list)
 
 
 class POCRecord(BaseModel):

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .. import git_ops
 from ..config import ProductConfig
 from ..ledger import list_entries, save_entry
 from ..models import LedgerEntry, POCStatus
@@ -85,6 +86,15 @@ def run_collection_cycle(
         f"duplicates={result.duplicates} errors={len(result.errors)}"
     )
     _append_log(log_path, summary)
+
+    # Commit protocol (PRD §13.1): commit bookkeeping after each Collector run, not
+    # on every write. A no-op outside a git repo.
+    git_ops.commit_base_branch(
+        repo_root,
+        f"Collector run: {summary}",
+        ["poc-results/ledger", "poc-results/collector.log"],
+    )
+
     return result
 
 
