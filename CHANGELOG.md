@@ -7,6 +7,15 @@ first.
 
 ## 2026-09-13
 
+- **Phase 5 — schema-version policy, package docs, distribution polish.**
+  Loading a config/ledger entry/run-state file now refuses newer
+  `schema_version`s than the install understands. Added `teletran/README.md`
+  with real install (local-path and `git+https`), quickstart, and Claude Code
+  MCP-registration instructions. Building and installing an actual wheel into
+  a fresh venv caught a real bug: a host repo's own `.gitignore` with a
+  blanket `*.log` rule silently broke `teletran collect`'s own commits --
+  fixed by force-adding Teletran's dedicated `poc-results/` bookkeeping
+  (`fc82996`).
 - **Phase 4 — branch/build/resume machinery.** `greenlight` now isolates a
   POC in its own git worktree on a `poc/<id>-<slug>` branch (or a
   directory-copy fallback without git), never disturbing the main working
