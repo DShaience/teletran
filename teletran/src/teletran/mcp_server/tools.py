@@ -15,8 +15,9 @@ from ..collector.run import run_collection_cycle
 from ..config import DEFAULT_CONFIG_FILENAME, load_config
 from ..ledger import load_entry, save_entry
 from ..models import POCStatus, ScoreBreakdown, ScoreHistoryEntry, SelfCheck
+from ..rubric import SCORE_MAX, SCORE_MIN, out_of_range, weighted_total
 from ..state import record_checkpoint
-from ..util import slugify
+from ..util import is_valid_entry_id, slugify
 
 TERMINAL_OUTCOME_STATUSES = {
     POCStatus.COMPLETED_PASS,
@@ -27,6 +28,19 @@ TERMINAL_OUTCOME_STATUSES = {
 
 
 def register(server: MCPServer, repo_root: Path) -> None:
+    def _load(candidate_id: str):
+        """Returns (entry, error_message). Validates the id before it reaches any
+        path-building code -- candidate_id is external input (PRD §18)."""
+        if not is_valid_entry_id(candidate_id):
+            return None, (
+                f"error: invalid candidate_id {candidate_id!r} -- ids become filesystem "
+                "paths, so only letters, digits, '.', '_' and '-' are accepted"
+            )
+        entry = load_entry(repo_root, candidate_id)
+        if entry is None:
+            return None, f"error: no ledger entry with id {candidate_id!r}"
+        return entry, None
+
     @server.tool()
     def submit_score(
         candidate_id: str,
@@ -36,25 +50,36 @@ def register(server: MCPServer, repo_root: Path) -> None:
         time_to_signal: float,
         rationale: str,
     ) -> str:
-        """Record the driving agent's rubric score for a pending candidate, computing
-        the weighted total from the product's configured rubric weights."""
-        entry = load_entry(repo_root, candidate_id)
-        if entry is None:
-            return f"error: no ledger entry with id {candidate_id!r}"
+        """Record the driving agent's rubric score for a pending candidate.
+
+        Score every dimension from 1 to 5, where HIGHER IS BETTER on all four --
+        including feasibility (5 = most tractable) and time_to_signal (5 = fastest).
+        Out-of-range scores are rejected: the ranked table sorts on the weighted
+        total, so a session using its own scale would make its entries incomparable
+        to the rest of the ledger. See poc-mas://rubric.
+        """
+        entry, error = _load(candidate_id)
+        if error:
+            return error
+
+        scores = {
+            "relevance": relevance,
+            "impact": impact,
+            "feasibility": feasibility,
+            "time_to_signal": time_to_signal,
+        }
+        invalid = out_of_range(scores)
+        if invalid:
+            return (
+                f"error: every score must be between {SCORE_MIN:g} and {SCORE_MAX:g} "
+                f"(higher is better on every dimension); out of range: {invalid}"
+            )
 
         weights = load_config(repo_root / DEFAULT_CONFIG_FILENAME).rubric_weights
-        weighted_total = (
-            relevance * weights.get("relevance", 1.0)
-            + impact * weights.get("impact", 1.0)
-            + feasibility * weights.get("feasibility", 1.0)
-            + time_to_signal * weights.get("time_to_signal", 1.0)
-        )
+        total = weighted_total(scores, weights)
         score = ScoreBreakdown(
-            relevance=relevance,
-            impact=impact,
-            feasibility=feasibility,
-            time_to_signal=time_to_signal,
-            weighted_total=weighted_total,
+            **scores,
+            weighted_total=total,
             rationale=rationale,
         )
         entry.score_history.append(
@@ -62,16 +87,16 @@ def register(server: MCPServer, repo_root: Path) -> None:
         )
         entry.status = POCStatus.SCORED
         save_entry(repo_root, entry)
-        return f"scored {candidate_id}: weighted_total={weighted_total:.2f}"
+        return f"scored {candidate_id}: weighted_total={total:.2f}"
 
     @server.tool()
     def greenlight(candidate_id: str, notes: str = "") -> str:
         """Approve a scored candidate: isolates it in its own git worktree/branch (or
         a workspace-copy fallback if git is unavailable -- PRD §13.2), never touching
         whatever's checked out in the main working tree."""
-        entry = load_entry(repo_root, candidate_id)
-        if entry is None:
-            return f"error: no ledger entry with id {candidate_id!r}"
+        entry, error = _load(candidate_id)
+        if error:
+            return error
 
         config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
         try:
@@ -95,9 +120,9 @@ def register(server: MCPServer, repo_root: Path) -> None:
     def reject(candidate_id: str, reason: str) -> str:
         """Reject a candidate with a reason. The Analyst checks decision_reason via
         poc-mas://ledger before ever re-suggesting the same idea (PRD §12.4)."""
-        entry = load_entry(repo_root, candidate_id)
-        if entry is None:
-            return f"error: no ledger entry with id {candidate_id!r}"
+        entry, error = _load(candidate_id)
+        if error:
+            return error
 
         entry.status = POCStatus.REJECTED
         entry.decision_reason = reason
@@ -116,9 +141,9 @@ def register(server: MCPServer, repo_root: Path) -> None:
         """Checkpoint Builder progress, with the introspection self-check that makes
         drift visible (PRD §14). This is checkpoint-gated and advisory, not enforced:
         Teletran can flag budget/deviation, not stop a runaway session mid-flight."""
-        entry = load_entry(repo_root, candidate_id)
-        if entry is None:
-            return f"error: no ledger entry with id {candidate_id!r}"
+        entry, error = _load(candidate_id)
+        if error:
+            return error
         if entry.status not in (POCStatus.GREENLIT, POCStatus.IN_PROGRESS, POCStatus.NEEDS_ATTENTION):
             return f"error: {candidate_id!r} is {entry.status.value}, not greenlit yet"
 
@@ -161,9 +186,9 @@ def register(server: MCPServer, repo_root: Path) -> None:
     ) -> str:
         """Record the final outcome: writes poc-results/<id>/report.md, updates the
         ledger, and commits both on the base branch (PRD §13.1)."""
-        entry = load_entry(repo_root, candidate_id)
-        if entry is None:
-            return f"error: no ledger entry with id {candidate_id!r}"
+        entry, error = _load(candidate_id)
+        if error:
+            return error
 
         try:
             outcome_status = POCStatus(status)
@@ -191,12 +216,14 @@ def register(server: MCPServer, repo_root: Path) -> None:
         entry.recommendation = recommendation
         save_entry(repo_root, entry)
 
-        git_ops.commit_base_branch(
+        config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
+        commit_status = git_ops.commit_base_branch(
             repo_root,
             f"Report outcome for {candidate_id}: {outcome_status.value}",
             ["poc-results/ledger", f"poc-results/{candidate_id}"],
+            config.base_branch,
         )
-        return f"recorded outcome for {candidate_id}: {outcome_status.value}"
+        return f"recorded outcome for {candidate_id}: {outcome_status.value} ({commit_status})"
 
     @server.tool()
     def run_collector() -> str:

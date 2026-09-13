@@ -83,6 +83,10 @@ class LedgerEntry(BaseModel):
     title: str
     normalized_title: str
     source: Optional[str] = None
+    summary: str = ""
+    """What the source said about this candidate (e.g. a repo description). Carried
+    into the ledger so a human reviewing the ranked table sees the raw signal the
+    Collector actually found, not just a title and a score the agent wrote."""
     first_seen_at: datetime
     last_seen_at: datetime
     status: POCStatus = POCStatus.PENDING

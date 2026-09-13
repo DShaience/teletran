@@ -10,6 +10,7 @@ from ..config import ProductConfig
 from ..ledger import list_entries, save_entry
 from ..models import LedgerEntry, POCStatus
 from .base import Source
+from ..util import is_valid_entry_id
 from .dedup import find_duplicate, normalize_title
 from .sources.arxiv import ArxivSource
 from .sources.github import GitHubSource
@@ -29,12 +30,14 @@ class CollectionResult:
         self.fetched = 0
         self.new = 0
         self.duplicates = 0
+        self.skipped = 0
         self.errors: list[str] = []
 
     def __repr__(self) -> str:
         return (
             f"CollectionResult(fetched={self.fetched}, new={self.new}, "
-            f"duplicates={self.duplicates}, errors={len(self.errors)})"
+            f"duplicates={self.duplicates}, skipped={self.skipped}, "
+            f"errors={len(self.errors)})"
         )
 
 
@@ -61,6 +64,14 @@ def run_collection_cycle(
 
         result.fetched += len(candidates)
         for candidate in candidates:
+            if not is_valid_entry_id(candidate.id):
+                # Part of every id comes from an external API response; a malformed
+                # one would otherwise reach path-building code (PRD §18).
+                message = f"{now.isoformat()} SKIPPED source={source.name} invalid id {candidate.id!r}"
+                result.skipped += 1
+                _append_log(log_path, message)
+                continue
+
             duplicate = find_duplicate(candidate, ledger_entries)
             if duplicate is not None:
                 duplicate.last_seen_at = candidate.last_seen_at
@@ -73,6 +84,7 @@ def run_collection_cycle(
                 title=candidate.title,
                 normalized_title=normalize_title(candidate.title),
                 source=candidate.source,
+                summary=candidate.summary,
                 first_seen_at=candidate.first_seen_at,
                 last_seen_at=candidate.last_seen_at,
                 status=POCStatus.PENDING,
@@ -83,17 +95,21 @@ def run_collection_cycle(
 
     summary = (
         f"{now.isoformat()} collect: fetched={result.fetched} new={result.new} "
-        f"duplicates={result.duplicates} errors={len(result.errors)}"
+        f"duplicates={result.duplicates} skipped={result.skipped} "
+        f"errors={len(result.errors)}"
     )
     _append_log(log_path, summary)
 
     # Commit protocol (PRD §13.1): commit bookkeeping after each Collector run, not
-    # on every write. A no-op outside a git repo.
-    git_ops.commit_base_branch(
+    # on every write. Logged rather than discarded so a skipped commit (e.g. HEAD on
+    # the wrong branch) is visible after the fact.
+    commit_status = git_ops.commit_base_branch(
         repo_root,
         f"Collector run: {summary}",
         ["poc-results/ledger", "poc-results/collector.log"],
+        config.base_branch,
     )
+    _append_log(log_path, f"{now.isoformat()} commit: {commit_status}")
 
     return result
 

@@ -14,6 +14,7 @@ from mcp.server import MCPServer
 from ..config import DEFAULT_CONFIG_FILENAME, load_config
 from ..ledger import list_entries, load_entry
 from ..models import LedgerEntry, POCStatus
+from ..rubric import SCORE_MAX, SCORE_MIN
 
 
 def register(server: MCPServer, repo_root: Path) -> None:
@@ -42,6 +43,20 @@ def register(server: MCPServer, repo_root: Path) -> None:
         return json.dumps(
             {
                 "weights": _config().rubric_weights,
+                "scale": {
+                    "min": SCORE_MIN,
+                    "max": SCORE_MAX,
+                    "direction": (
+                        "Higher is better on EVERY dimension, including feasibility "
+                        "(5 = most tractable) and time_to_signal (5 = fastest)."
+                    ),
+                    "note": (
+                        "Scores outside this range are rejected. The ranked table sorts "
+                        "on the weighted total, so a session that invented its own scale "
+                        "would silently make its entries incomparable to every other "
+                        "entry in the ledger."
+                    ),
+                },
                 "dimensions": {
                     "relevance": "How well this matches the product's domain and known gaps.",
                     "impact": "Expected upside if the hypothesis holds.",
