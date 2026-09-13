@@ -14,6 +14,7 @@ from mcp.server import MCPServer
 from ..config import DEFAULT_CONFIG_FILENAME, load_config
 from ..ledger import list_entries, load_entry
 from ..models import LedgerEntry, POCStatus
+from ..repo_profile import build_repo_profile
 from ..rubric import SCORE_MAX, SCORE_MIN
 
 
@@ -93,6 +94,12 @@ def register(server: MCPServer, repo_root: Path) -> None:
         entries = [e for e in list_entries(repo_root) if e.status == POCStatus.WATCHING]
         watched = sorted(entries, key=_latest_weighted_total, reverse=True)
         return json.dumps([e.model_dump(mode="json") for e in watched], indent=2)
+
+    @server.resource("poc-mas://repo-profile")
+    def get_repo_profile() -> str:
+        """A model-free map of the host repo (PRD §12.7): where to look, never file
+        contents. The starting point for drafting the Product Brief."""
+        return json.dumps(build_repo_profile(repo_root, _config().context_docs), indent=2)
 
     @server.resource("poc-mas://ledger")
     def get_ledger() -> str:
