@@ -7,6 +7,16 @@ first.
 
 ## 2026-09-13
 
+- **Product Brief design and Phase 7 plan.** The first live trial's
+  recommendations were technically valid but not grounded in the product: the
+  scoring agent had understood the product by exploring the repo, but nothing
+  captured that understanding, let a human verify it, or fed it back into what
+  the Collector searched for. The PRD now designs a human-approved Product Brief
+  as a gate before any scoring (§8.1), a model-free repo profile to build it
+  from (§12.7), relevance as a gate rather than one term in a weighted sum, and
+  required product-grounded score fields. The implementation plan sequences the
+  work as Phase 7 and resolves its open decisions, including `ruamel.yaml` for
+  comment-preserving config write-back, chosen after vetting (`a10ad3a`).
 - **Phase 6 — fixes from the first live trial.** Six issues found by running
   Teletran against a real repo for the first time, each verified against live
   behaviour rather than mocks:
