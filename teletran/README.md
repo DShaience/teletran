@@ -10,10 +10,46 @@ how it's built.
 
 ## Install
 
-Not yet published. From this directory, in a virtualenv:
+Not yet published to PyPI. In the virtualenv for the repo you want Teletran
+to watch (requires Python 3.10+):
+
+**From a local checkout of this repo** (works immediately, regardless of
+what's pushed to GitHub -- good for trying it right now):
+
+```
+pip install "E:\development\teletran\teletran"
+```
+
+**From GitHub** (once the branch/commit you want is pushed to `origin`):
+
+```
+pip install "git+https://github.com/DShaience/teletran.git@main#subdirectory=teletran"
+```
+
+Replace `@main` with a specific branch, tag, or commit to pin a version.
+`#subdirectory=teletran` is required because the package lives in a
+subdirectory of the repo, not at its root.
+
+Either way, this installs a `teletran` command on your `PATH` inside that
+virtualenv. The source location above has nothing to do with which repo
+Teletran operates on -- that's always whatever `--path` you pass it (default:
+the current directory), so one install can be pointed at any number of repos.
+
+For working on Teletran itself (editable install, with test deps):
 
 ```
 pip install -e ".[dev]"
+```
+
+## Quickstart
+
+```
+cd /path/to/the/repo/you/want/teletran/to/watch
+pip install "git+https://github.com/DShaience/teletran.git@main#subdirectory=teletran"
+teletran init --path . --product-name "My Product"
+# edit poc-mas.yaml: at least set domain_tags
+teletran collect --path .          # populate the ledger once, manually
+teletran serve --path .            # then point your MCP-capable agent at this
 ```
 
 ## Set up a repo
@@ -49,14 +85,40 @@ schedule -- it needs no AI credentials at all.
 teletran serve --path .
 ```
 
-Runs the MCP server over stdio. Point an MCP-capable agent (e.g. Claude Code)
-at this command to drive the actual loop: it reads `poc-mas://candidates/pending`,
-`poc-mas://ledger`, `poc-mas://rubric`, and `poc-mas://config`/`context-docs`
-to reason, then calls `submit_score`, `greenlight`, `reject`,
-`start_build_checkpoint`, and `report_outcome` to record what it decided and
-did. `greenlight` isolates the POC in its own git worktree on a
-`poc/<id>-<slug>` branch (or a directory copy if git isn't available) --
-either way, the main working tree is never disturbed.
+Runs the MCP server over stdio (local only -- see PRD §18). Point an
+MCP-capable agent (e.g. Claude Code) at this command to drive the actual
+loop: it reads `poc-mas://candidates/pending`, `poc-mas://ledger`,
+`poc-mas://rubric`, and `poc-mas://config`/`context-docs` to reason, then
+calls `submit_score`, `greenlight`, `reject`, `start_build_checkpoint`, and
+`report_outcome` to record what it decided and did. `greenlight` isolates the
+POC in its own git worktree on a `poc/<id>-<slug>` branch (or a directory
+copy if git isn't available) -- either way, the main working tree is never
+disturbed.
+
+**Registering it with Claude Code**, from inside the repo Teletran is
+watching:
+
+```
+claude mcp add teletran -- teletran serve --path .
+```
+
+Or, as a project-level `.mcp.json` (checked into the repo, so anyone opening
+it in Claude Code gets it automatically):
+
+```json
+{
+  "mcpServers": {
+    "teletran": {
+      "command": "teletran",
+      "args": ["serve", "--path", "."]
+    }
+  }
+}
+```
+
+Once connected, just ask the agent to check Teletran's pending candidates and
+work through the ranked list -- it has the resources and tools to do the
+rest.
 
 ## Config reference (`poc-mas.yaml`)
 
