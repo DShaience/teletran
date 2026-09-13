@@ -7,6 +7,14 @@ first.
 
 ## 2026-09-13
 
+- **Phase 4 — branch/build/resume machinery.** `greenlight` now isolates a
+  POC in its own git worktree on a `poc/<id>-<slug>` branch (or a
+  directory-copy fallback without git), never disturbing the main working
+  tree; `start_build_checkpoint` records the introspection self-check and
+  flags over-budget/needs-attention as advisory signals; `report_outcome`
+  writes the outcome report and commits it on the base branch. Also
+  retrofitted the Phase 1/2 Collector to follow the commit protocol that had
+  been deferred until this phase existed (`b66d5a9`).
 - **Phase 3 — MCP server.** Read-only resources (`config`, `context-docs`,
   `rubric`, `candidates/pending`, `ranked-table`, `ledger`, `poc/{id}`) and the
   Scan → Score → Gate tools (`submit_score`, `greenlight`, `reject`,
