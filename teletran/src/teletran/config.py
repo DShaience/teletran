@@ -47,6 +47,9 @@ class ProductConfig(BaseModel):
     )
     sources: dict[str, SourceConfig] = Field(default_factory=dict)
     reviewers: list[str] = Field(default_factory=list)
+    builder_budget_minutes: int = 60
+    """Advisory, checkpoint-gated budget (PRD §14) -- Teletran can't stop a runaway
+    session, only flag it over-budget in the ledger once this is exceeded."""
 
 
 def load_config(path: Path) -> ProductConfig:

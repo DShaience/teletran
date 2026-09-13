@@ -155,6 +155,8 @@ def test_greenlight_and_reject_update_status(tmp_path: Path) -> None:
     rejected = load_entry(repo_root, "c2")
     assert greenlit.status == POCStatus.GREENLIT
     assert greenlit.decision_reason == "worth a shot"
+    assert greenlit.isolation_mode == "workspace"  # tmp_path isn't a git repo
+    assert greenlit.greenlit_at is not None
     assert rejected.status == POCStatus.REJECTED
     assert rejected.decision_reason == "too complex right now"
 
