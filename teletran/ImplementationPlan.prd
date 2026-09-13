@@ -149,12 +149,15 @@ rewriting `poc-mas.yaml` — comes after its inputs are proven.
   `poc-mas://watch-list`; `poc-mas://ranked-table` excluding `watching`.
   `exclusions` applied by the Collector — as negative terms in each source's own
   query syntax, plus a uniform post-fetch filter on title and summary as the
-  backstop. Probed while planning: GitHub's `NOT "term"` is verified, including
-  combined with our OR'd phrases (a baseline of 33 results with one
-  face-recognition leak became 32 with none); HN's `-term` appears to work (hits
-  dropped about 4%, rather than not at all or to zero); arXiv's documented
-  `ANDNOT` is unverified, because the API rate-limited the probe — re-check it
-  during 7a. The backstop keeps correctness independent of all three. *Demoable:* score a
+  backstop. Probed against the live APIs: GitHub's `NOT "term"` is verified,
+  including combined with the OR'd phrases and chained (49 results with one
+  face-recognition leak, then 48, then 47, with no leaks). On HN, `-word` works,
+  but a quoted negative phrase (`-"face recognition"`) returns **zero results**
+  — a bad negative syntax can silently empty a whole source, which the backstop
+  can't recover — so only plain single words go into the HN query. arXiv's
+  documented `ANDNOT` couldn't be live-verified (the API rate-limited every
+  probe); verify it before Phase 7 merges, and fall back to the backstop alone if
+  it misbehaves. *Demoable:* score a
   low-relevance candidate and see it land on the watch list; dismiss one;
   collect with an exclusion and see matching results filtered out.
 - **7b — Repo profile.** `repo_profile.py` and `poc-mas://repo-profile`: tracked

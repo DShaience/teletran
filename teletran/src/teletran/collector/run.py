@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import git_ops
 from ..config import ProductConfig
 from ..ledger import list_entries, save_entry
-from ..models import LedgerEntry, POCStatus
+from ..models import Candidate, LedgerEntry, POCStatus
 from .base import Source
 from ..util import is_valid_entry_id
 from .dedup import find_duplicate, normalize_title
@@ -31,13 +32,14 @@ class CollectionResult:
         self.new = 0
         self.duplicates = 0
         self.skipped = 0
+        self.excluded = 0
         self.errors: list[str] = []
 
     def __repr__(self) -> str:
         return (
             f"CollectionResult(fetched={self.fetched}, new={self.new}, "
             f"duplicates={self.duplicates}, skipped={self.skipped}, "
-            f"errors={len(self.errors)})"
+            f"excluded={self.excluded}, errors={len(self.errors)})"
         )
 
 
@@ -72,6 +74,18 @@ def run_collection_cycle(
                 _append_log(log_path, message)
                 continue
 
+            matched = _matched_exclusion(candidate, config.exclusions)
+            if matched is not None:
+                # Backstop for the sources' query-level negative terms, whose syntax
+                # support and operator precedence vary by API.
+                result.excluded += 1
+                _append_log(
+                    log_path,
+                    f"{now.isoformat()} EXCLUDED source={source.name} id={candidate.id} "
+                    f"matched exclusion {matched!r}",
+                )
+                continue
+
             duplicate = find_duplicate(candidate, ledger_entries)
             if duplicate is not None:
                 duplicate.last_seen_at = candidate.last_seen_at
@@ -96,7 +110,7 @@ def run_collection_cycle(
     summary = (
         f"{now.isoformat()} collect: fetched={result.fetched} new={result.new} "
         f"duplicates={result.duplicates} skipped={result.skipped} "
-        f"errors={len(result.errors)}"
+        f"excluded={result.excluded} errors={len(result.errors)}"
     )
     _append_log(log_path, summary)
 
@@ -117,3 +131,16 @@ def run_collection_cycle(
 def _append_log(log_path: Path, message: str) -> None:
     with log_path.open("a", encoding="utf-8") as f:
         f.write(message + "\n")
+
+
+def _matched_exclusion(candidate: Candidate, exclusions: list[str]) -> str | None:
+    """Whole-word, case-insensitive match against title and summary, so an exclusion
+    of "face recognition" doesn't also drop "interface recognition"."""
+    text = f"{candidate.title} {candidate.summary}".lower()
+    for term in exclusions:
+        cleaned = term.strip().lower()
+        # Lookarounds rather than \b, so terms that start or end with a symbol
+        # (e.g. "C++") still match.
+        if cleaned and re.search(rf"(?<!\w){re.escape(cleaned)}(?!\w)", text):
+            return term
+    return None

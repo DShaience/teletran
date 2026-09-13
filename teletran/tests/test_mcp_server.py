@@ -169,6 +169,8 @@ def test_run_collector_tool_invokes_collection_cycle(tmp_path: Path, monkeypatch
         fetched = 5
         new = 3
         duplicates = 2
+        skipped = 0
+        excluded = 0
         errors: list[str] = []
 
     def fake_run_collection_cycle(root, config, sources=None):

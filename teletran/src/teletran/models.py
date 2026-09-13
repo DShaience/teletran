@@ -34,7 +34,9 @@ class POCStatus(str, Enum):
     """Lifecycle states from MultiPOCAgent.prd §7."""
 
     PENDING = "pending"
+    DISMISSED = "dismissed"
     SCORED = "scored"
+    WATCHING = "watching"
     REJECTED = "rejected"
     GREENLIT = "greenlit"
     IN_PROGRESS = "in-progress"

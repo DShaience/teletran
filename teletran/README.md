@@ -93,8 +93,10 @@ Runs the MCP server over stdio (local only -- see PRD §18). Point an
 MCP-capable agent (e.g. Claude Code) at this command to drive the actual
 loop: it reads `poc-mas://candidates/pending`, `poc-mas://ledger`,
 `poc-mas://rubric`, and `poc-mas://config`/`context-docs` to reason, then
-calls `submit_score`, `greenlight`, `reject`, `start_build_checkpoint`, and
-`report_outcome` to record what it decided and did. `greenlight` isolates the
+calls `submit_score`, `dismiss`, `greenlight`, `reject`,
+`start_build_checkpoint`, and `report_outcome` to record what it decided and
+did. Candidates scored below `relevance_threshold` go to `poc-mas://watch-list`
+instead of the ranked table. `greenlight` isolates the
 POC in its own git worktree on a `poc/<id>-<slug>` branch (or a directory
 copy if git isn't available) -- either way, the main working tree is never
 disturbed.
@@ -136,6 +138,8 @@ rest.
 | `sources.<name>.token_env` | Env var name holding a credential -- never the credential itself. |
 | `sources.repo_issues.repo` | `owner/name` for the repo-issues source. |
 | `builder_budget_minutes` | Advisory Builder budget (PRD §14) -- flags over-budget, can't force a stop. |
+| `exclusions` | Out-of-bounds areas. The Collector drops candidates whose title or description matches one (whole words, case-insensitive), and excludes them in source queries where the source's search syntax allows. |
+| `relevance_threshold` | Minimum relevance (1-5, default 3) for a scored candidate to enter the ranked table; below it, the candidate goes to the watch list. |
 
 ## Status
 

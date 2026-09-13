@@ -19,6 +19,7 @@ GITHUB_SEARCH_URL = "https://api.github.com/search/repositories"
 MAX_DOMAIN_TAGS_PER_QUERY = 3
 RECENCY_WINDOW_DAYS = 180
 MIN_STARS = 25
+MAX_EXCLUSIONS_PER_QUERY = 5
 
 
 class GitHubSource:
@@ -40,6 +41,13 @@ class GitHubSource:
         # which matches almost nothing and returns whatever incidental repos happen
         # to contain them all.
         phrases = " OR ".join(f'"{tag}"' for tag in config.domain_tags[:MAX_DOMAIN_TAGS_PER_QUERY])
+        # Capped because GitHub limits query length; the Collector's post-fetch
+        # filter catches any exclusions past the cap.
+        negatives = "".join(
+            f' NOT "{term.strip().replace(chr(34), "")}"'
+            for term in config.exclusions[:MAX_EXCLUSIONS_PER_QUERY]
+            if term.strip()
+        )
         created_after = (
             datetime.now(timezone.utc) - timedelta(days=RECENCY_WINDOW_DAYS)
         ).date().isoformat()
@@ -49,7 +57,7 @@ class GitHubSource:
         # rather than the same established libraries on every run.
         params = {
             "q": (
-                f"{phrases} in:name,description "
+                f"{phrases}{negatives} in:name,description "
                 f"created:>{created_after} stars:>={MIN_STARS}"
             ),
             "sort": "stars",

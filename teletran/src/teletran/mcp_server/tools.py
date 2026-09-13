@@ -15,7 +15,7 @@ from ..collector.run import run_collection_cycle
 from ..config import DEFAULT_CONFIG_FILENAME, load_config
 from ..ledger import load_entry, save_entry
 from ..models import POCStatus, ScoreBreakdown, ScoreHistoryEntry, SelfCheck
-from ..rubric import SCORE_MAX, SCORE_MIN, out_of_range, weighted_total
+from ..rubric import SCORE_MAX, SCORE_MIN, out_of_range, passes_relevance_gate, weighted_total
 from ..state import record_checkpoint
 from ..util import is_valid_entry_id, slugify
 
@@ -24,6 +24,15 @@ TERMINAL_OUTCOME_STATUSES = {
     POCStatus.COMPLETED_FAIL,
     POCStatus.INCONCLUSIVE,
     POCStatus.KILLED_EARLY,
+}
+
+# Scoring happens before the human gate, never after it: re-scoring a greenlit,
+# rejected or finished POC would silently rewrite a human decision.
+SCOREABLE_STATUSES = {
+    POCStatus.PENDING,
+    POCStatus.DISMISSED,
+    POCStatus.SCORED,
+    POCStatus.WATCHING,
 }
 
 
@@ -50,17 +59,28 @@ def register(server: MCPServer, repo_root: Path) -> None:
         time_to_signal: float,
         rationale: str,
     ) -> str:
-        """Record the driving agent's rubric score for a pending candidate.
+        """Record the driving agent's rubric score for a candidate that hasn't reached
+        the human gate yet (pending, dismissed, scored, or watching).
 
         Score every dimension from 1 to 5, where HIGHER IS BETTER on all four --
         including feasibility (5 = most tractable) and time_to_signal (5 = fastest).
         Out-of-range scores are rejected: the ranked table sorts on the weighted
         total, so a session using its own scale would make its entries incomparable
         to the rest of the ledger. See poc-mas://rubric.
+
+        Relevance is a gate, not just a term in the sum: below the configured
+        relevance_threshold the candidate goes to the watch list
+        (poc-mas://watch-list) instead of the ranked table.
         """
         entry, error = _load(candidate_id)
         if error:
             return error
+
+        if entry.status not in SCOREABLE_STATUSES:
+            return (
+                f"error: {candidate_id!r} is {entry.status.value}; scores can only be "
+                "submitted before the human gate (pending, dismissed, scored, watching)"
+            )
 
         scores = {
             "relevance": relevance,
@@ -75,7 +95,8 @@ def register(server: MCPServer, repo_root: Path) -> None:
                 f"(higher is better on every dimension); out of range: {invalid}"
             )
 
-        weights = load_config(repo_root / DEFAULT_CONFIG_FILENAME).rubric_weights
+        config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
+        weights = config.rubric_weights
         total = weighted_total(scores, weights)
         score = ScoreBreakdown(
             **scores,
@@ -85,9 +106,17 @@ def register(server: MCPServer, repo_root: Path) -> None:
         entry.score_history.append(
             ScoreHistoryEntry(date=datetime.now(timezone.utc), weights_used=dict(weights), score=score)
         )
-        entry.status = POCStatus.SCORED
+        if passes_relevance_gate(relevance, config.relevance_threshold):
+            entry.status = POCStatus.SCORED
+            placement = "ranked table"
+        else:
+            entry.status = POCStatus.WATCHING
+            placement = (
+                f"watch list (relevance {relevance:g} is below the threshold of "
+                f"{config.relevance_threshold:g})"
+            )
         save_entry(repo_root, entry)
-        return f"scored {candidate_id}: weighted_total={total:.2f}"
+        return f"scored {candidate_id}: weighted_total={total:.2f} -> {placement}"
 
     @server.tool()
     def greenlight(candidate_id: str, notes: str = "") -> str:
@@ -128,6 +157,31 @@ def register(server: MCPServer, repo_root: Path) -> None:
         entry.decision_reason = reason
         save_entry(repo_root, entry)
         return f"rejected {candidate_id}: {reason}"
+
+    @server.tool()
+    def dismiss(candidate_id: str, reason: str) -> str:
+        """Record that you looked at a pending candidate and judged it not worth
+        scoring -- e.g. no usable description, not a tool, clearly off-domain.
+
+        Distinct from reject, which is a human decision on a scored candidate.
+        Without it, "reviewed and waved off" and "never looked at" are
+        indistinguishable in the ledger (PRD §7). A reason is required.
+        """
+        entry, error = _load(candidate_id)
+        if error:
+            return error
+        if entry.status != POCStatus.PENDING:
+            return (
+                f"error: only pending candidates can be dismissed; "
+                f"{candidate_id!r} is {entry.status.value}"
+            )
+        if not reason.strip():
+            return "error: a reason is required when dismissing a candidate"
+
+        entry.status = POCStatus.DISMISSED
+        entry.decision_reason = reason.strip()
+        save_entry(repo_root, entry)
+        return f"dismissed {candidate_id}: {reason.strip()}"
 
     @server.tool()
     def start_build_checkpoint(
@@ -233,5 +287,6 @@ def register(server: MCPServer, repo_root: Path) -> None:
         result = run_collection_cycle(repo_root, config)
         return (
             f"fetched={result.fetched} new={result.new} "
-            f"duplicates={result.duplicates} errors={len(result.errors)}"
+            f"duplicates={result.duplicates} skipped={result.skipped} "
+            f"excluded={result.excluded} errors={len(result.errors)}"
         )

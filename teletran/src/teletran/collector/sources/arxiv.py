@@ -15,6 +15,7 @@ ARXIV_API_URL = "https://export.arxiv.org/api/query"
 ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
 MAX_DOMAIN_TAGS_PER_QUERY = 3
 MAX_RESULTS = 10
+MAX_EXCLUSIONS_PER_QUERY = 5
 
 
 class ArxivSource:
@@ -27,6 +28,17 @@ class ArxivSource:
         search_terms = " OR ".join(
             f'all:"{tag}"' for tag in config.domain_tags[:MAX_DOMAIN_TAGS_PER_QUERY]
         )
+        exclusions = [
+            term.strip().replace('"', "")
+            for term in config.exclusions[:MAX_EXCLUSIONS_PER_QUERY]
+            if term.strip()
+        ]
+        if exclusions:
+            # Parenthesised so the exclusions apply to the whole OR'd group, whatever
+            # arXiv's operator precedence.
+            search_terms = f"({search_terms})" + "".join(
+                f' ANDNOT all:"{term}"' for term in exclusions
+            )
         params = {
             "search_query": search_terms,
             "sortBy": "submittedDate",

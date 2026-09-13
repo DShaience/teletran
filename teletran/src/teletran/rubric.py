@@ -18,3 +18,7 @@ def out_of_range(scores: dict[str, float]) -> dict[str, float]:
 
 def weighted_total(scores: dict[str, float], weights: dict[str, float]) -> float:
     return sum(value * weights.get(name, 1.0) for name, value in scores.items())
+
+
+def passes_relevance_gate(relevance: float, threshold: float) -> bool:
+    return relevance >= threshold

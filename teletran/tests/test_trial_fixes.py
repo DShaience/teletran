@@ -140,7 +140,8 @@ def test_submit_score_accepts_in_range_scores(tmp_path: Path) -> None:
     )
 
     assert "error" not in result
-    assert load_entry(repo_root, "c1").status == POCStatus.SCORED
+    # relevance 1 is in range, but below the default relevance gate
+    assert load_entry(repo_root, "c1").status == POCStatus.WATCHING
 
 
 # --- entry id validation ------------------------------------------------------

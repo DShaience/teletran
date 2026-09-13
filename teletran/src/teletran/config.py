@@ -9,6 +9,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 from .models import CURRENT_SCHEMA_VERSION, ensure_schema_version_supported
+from .rubric import SCORE_MAX, SCORE_MIN
 
 DEFAULT_CONFIG_FILENAME = "poc-mas.yaml"
 
@@ -50,6 +51,10 @@ class ProductConfig(BaseModel):
     builder_budget_minutes: int = 60
     """Advisory, checkpoint-gated budget (PRD §14) -- Teletran can't stop a runaway
     session, only flag it over-budget in the ledger once this is exceeded."""
+    relevance_threshold: float = Field(3.0, ge=SCORE_MIN, le=SCORE_MAX)
+    """Minimum relevance for a scored candidate to enter the ranked table; below it the
+    candidate goes to the watch list (PRD §9). A weighted sum alone lets high
+    feasibility carry an irrelevant candidate up the table."""
 
 
 def load_config(path: Path) -> ProductConfig:

@@ -40,9 +40,17 @@ def register(server: MCPServer, repo_root: Path) -> None:
 
     @server.resource("poc-mas://rubric")
     def get_rubric() -> str:
+        config = _config()
         return json.dumps(
             {
-                "weights": _config().rubric_weights,
+                "weights": config.rubric_weights,
+                "relevance_threshold": config.relevance_threshold,
+                "relevance_gate": (
+                    "Relevance gates entry to the ranked table. A candidate scored below "
+                    "relevance_threshold goes to poc-mas://watch-list instead: a weighted "
+                    "sum alone would let high feasibility carry an irrelevant candidate "
+                    "up the table."
+                ),
                 "scale": {
                     "min": SCORE_MIN,
                     "max": SCORE_MAX,
@@ -77,6 +85,14 @@ def register(server: MCPServer, repo_root: Path) -> None:
         entries = [e for e in list_entries(repo_root) if e.status == POCStatus.SCORED]
         ranked = sorted(entries, key=_latest_weighted_total, reverse=True)
         return json.dumps([e.model_dump(mode="json") for e in ranked], indent=2)
+
+    @server.resource("poc-mas://watch-list")
+    def get_watch_list() -> str:
+        """Scored candidates whose relevance fell below the gate (PRD §7, §9): adjacent
+        work worth monitoring, not acting on, and kept out of the ranked table."""
+        entries = [e for e in list_entries(repo_root) if e.status == POCStatus.WATCHING]
+        watched = sorted(entries, key=_latest_weighted_total, reverse=True)
+        return json.dumps([e.model_dump(mode="json") for e in watched], indent=2)
 
     @server.resource("poc-mas://ledger")
     def get_ledger() -> str:
