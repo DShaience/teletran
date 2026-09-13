@@ -1,0 +1,82 @@
+"""Read-only resources: state the driving agent reads into its own context to reason
+about (PRD §16). Every handler reloads from disk on each call rather than caching --
+the filesystem is the single source of truth (PRD §13.1, §15), and a human may edit
+poc-mas.yaml or the ledger between calls within the same server session.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from mcp.server import MCPServer
+
+from ..config import DEFAULT_CONFIG_FILENAME, load_config
+from ..ledger import list_entries, load_entry
+from ..models import LedgerEntry, POCStatus
+
+
+def register(server: MCPServer, repo_root: Path) -> None:
+    def _config():
+        return load_config(repo_root / DEFAULT_CONFIG_FILENAME)
+
+    @server.resource("poc-mas://config")
+    def get_config() -> str:
+        return _config().model_dump_json(indent=2)
+
+    @server.resource("poc-mas://context-docs")
+    def get_context_docs() -> str:
+        """All of config.context_docs, read in full -- the narrative half of product
+        config the Analyst needs for judgment calls a tag can't carry (PRD §12.1)."""
+        docs: dict[str, str] = {}
+        for doc_path in _config().context_docs:
+            full_path = (repo_root / doc_path).resolve()
+            try:
+                docs[doc_path] = full_path.read_text(encoding="utf-8")
+            except OSError as exc:
+                docs[doc_path] = f"<< could not read {doc_path}: {exc} >>"
+        return json.dumps(docs, indent=2)
+
+    @server.resource("poc-mas://rubric")
+    def get_rubric() -> str:
+        return json.dumps(
+            {
+                "weights": _config().rubric_weights,
+                "dimensions": {
+                    "relevance": "How well this matches the product's domain and known gaps.",
+                    "impact": "Expected upside if the hypothesis holds.",
+                    "feasibility": "Inverse of complexity -- how tractable a minimal POC is.",
+                    "time_to_signal": "How fast a minimal POC could produce signs of oil.",
+                },
+            },
+            indent=2,
+        )
+
+    @server.resource("poc-mas://candidates/pending")
+    def get_pending_candidates() -> str:
+        entries = [e for e in list_entries(repo_root) if e.status == POCStatus.PENDING]
+        return json.dumps([e.model_dump(mode="json") for e in entries], indent=2)
+
+    @server.resource("poc-mas://ranked-table")
+    def get_ranked_table() -> str:
+        entries = [e for e in list_entries(repo_root) if e.status == POCStatus.SCORED]
+        ranked = sorted(entries, key=_latest_weighted_total, reverse=True)
+        return json.dumps([e.model_dump(mode="json") for e in ranked], indent=2)
+
+    @server.resource("poc-mas://ledger")
+    def get_ledger() -> str:
+        entries = list_entries(repo_root)
+        return json.dumps([e.model_dump(mode="json") for e in entries], indent=2)
+
+    @server.resource("poc-mas://poc/{entry_id}")
+    def get_poc(entry_id: str) -> str:
+        entry = load_entry(repo_root, entry_id)
+        if entry is None:
+            return json.dumps({"error": f"no ledger entry with id {entry_id!r}"})
+        return entry.model_dump_json(indent=2)
+
+
+def _latest_weighted_total(entry: LedgerEntry) -> float:
+    if not entry.score_history:
+        return 0.0
+    return entry.score_history[-1].score.weighted_total

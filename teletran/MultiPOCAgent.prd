@@ -344,7 +344,8 @@ rather than implying otherwise.
 ### Resources (read-only)
 
 - `poc-mas://config`
-- `poc-mas://context-docs/*`
+- `poc-mas://context-docs` — one JSON manifest of `{path: content}` for every
+  path in `config.context_docs`, rather than one resource per file
 - `poc-mas://rubric`
 - `poc-mas://candidates/pending`
 - `poc-mas://ledger`

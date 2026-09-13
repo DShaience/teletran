@@ -45,10 +45,13 @@ def init(
 
 
 @app.command()
-def serve() -> None:
-    """Run the Teletran MCP server (not yet implemented -- see ImplementationPlan.prd Phase 3)."""
-    typer.echo("teletran serve is not implemented yet -- see ImplementationPlan.prd, Phase 3.")
-    raise typer.Exit(code=1)
+def serve(
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+) -> None:
+    """Run the Teletran MCP server over stdio for a driving agent to connect to."""
+    from .mcp_server.server import serve as run_server
+
+    run_server(path.resolve())
 
 
 @app.command()
