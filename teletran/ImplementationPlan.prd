@@ -27,6 +27,13 @@ isn't making these calls ad hoc.
 - **Testing: `pytest`.**
 - **Packaging: `pyproject.toml`**, built with `hatchling` (simple, PEP
   621-native, no extra build-backend config for a project this size).
+- **One new dependency for Phase 7: `ruamel.yaml`**, for in-place config
+  write-back that preserves comments and ordering (PRD §8.1). Vetted to the same
+  standard as the exploration tools we declined: MIT, maintained (v0.19.1,
+  2026-01), and a pure-Python base install with no required dependencies — its
+  C accelerator is an optional extra. A round-trip test confirmed that comments,
+  key ordering and untouched values all survive an edit. The repo profile itself
+  stays `git` plus the standard library (PRD §12.7).
 
 ## 2. Module Layout
 
@@ -39,8 +46,13 @@ teletran/
                          # indirection, §18 of the PRD)
     models.py           # Candidate, POC PRD, ScoreBreakdown, LedgerEntry, etc.
     ledger.py           # sharded read/write: poc-results/ledger/<id>.yaml
-    rubric.py           # weighted-score math over agent-submitted scores
+    rubric.py           # 1-5 scale, weighted-sum math, relevance gate
     state.py            # run-state.json read/write; checkpoint + resume logic
+    util.py             # entry-id validation, slugify
+    repo_profile.py     # model-free repo map: git ls-files, manifests, docs,
+                        # recent activity, drift since the approved brief
+    brief.py            # Product Brief model, versioned storage, approval and
+                        # config write-back
     git_ops.py           # branch create/checkout, commit protocol (§13.1),
                          # workspace-copy fallback when git is disabled (§13.2)
     collector/
@@ -54,9 +66,11 @@ teletran/
         web.py
     mcp_server/
       server.py          # wires resources + tools, stdio transport
-      resources.py       # config, context-docs, rubric, pending, ranked-table,
-                         # ledger, poc/{id}
-      tools.py           # submit_score, greenlight, reject,
+      resources.py       # config, context-docs, repo-profile, product-brief,
+                         # rubric, pending, ranked-table, watch-list, ledger,
+                         # poc/{id}
+      tools.py           # submit_product_brief, approve_product_brief, dismiss,
+                         # submit_score, greenlight, reject,
                          # start_build_checkpoint, report_outcome, run_collector
   tests/
 ```
@@ -109,6 +123,65 @@ mismatch policy (refuse to run on a newer schema than the installed version
 understands; explicit migration path for older ones), README, and real
 `pip install teletran` distribution polish.
 
+**Phase 6 — Fixes from the first live trial** *(unplanned; added after the fact)*
+Running Teletran against a real repo surfaced six issues, fixed together: the
+GitHub query ANDed every bare word (now quoted phrases OR'd, searching
+`in:name,description`, with novelty and traction filters); the Collector's
+`summary` was discarded before reaching the ledger; there was no declared score
+scale (now 1–5, enforced); `candidate_id` was used as a path component without
+validation; `commit_base_branch` committed onto whatever branch was checked out;
+and the README's install instructions couldn't work for a private repo. See the
+CHANGELOG for detail.
+
+**Phase 7 — Product Brief** (PRD §8.1, §9, §12.6, §12.7)
+The same trial produced recommendations that were technically valid but not
+grounded in the product: the scoring agent understood the product, but that
+understanding was never captured, reviewed, or fed back into collection. Phase 7
+makes it a first-class, human-approved artifact. Its one new dependency
+is `ruamel.yaml`, for comment-preserving config write-back (§1); the repo
+profile is `git` plus the standard library (PRD §12.7). Sequenced so the
+pieces that don't need a brief come first, and the riskiest piece — approval
+rewriting `poc-mas.yaml` — comes after its inputs are proven.
+
+- **7a — Triage states and the relevance gate** (independent of the brief).
+  `dismiss(id, reason)` and the `dismissed` status; `relevance_threshold` in
+  config, and the `watching` status for scored candidates below it;
+  `poc-mas://watch-list`; `poc-mas://ranked-table` excluding `watching`.
+  `exclusions` applied by the Collector — as negative terms in each source's own
+  query syntax, plus a uniform post-fetch filter on title and summary as the
+  backstop. Probed while planning: GitHub's `NOT "term"` is verified, including
+  combined with our OR'd phrases (a baseline of 33 results with one
+  face-recognition leak became 32 with none); HN's `-term` appears to work (hits
+  dropped about 4%, rather than not at all or to zero); arXiv's documented
+  `ANDNOT` is unverified, because the API rate-limited the probe — re-check it
+  during 7a. The backstop keeps correctness independent of all three. *Demoable:* score a
+  low-relevance candidate and see it land on the watch list; dismiss one;
+  collect with an exclusion and see matching results filtered out.
+- **7b — Repo profile.** `repo_profile.py` and `poc-mas://repo-profile`: tracked
+  tree via `git ls-files`, language mix, manifests, discovered docs, recent
+  activity. Drift reports "no approved brief" until 7c. *Demoable:* read the
+  resource against a real repo and check it points at the right docs.
+- **7c — Brief, gate, and structured scoring** *(the milestone)*. `brief.py`
+  with explicit versioned storage (`poc-results/briefs/`);
+  `submit_product_brief` (structured fields, rendered to markdown);
+  `approve_product_brief`
+  (version bump, in-place config write-back that preserves comments, a
+  before/after diff,
+  `derived_from_commit`); `poc-mas://product-brief`; `brief.interview` exposed.
+  The hard gate in `submit_score` ships together with its new signature
+  (`product_fit`, `impact_for_product`, `references`, `brief_version`
+  stamping). They land together deliberately: both break the scoring interface,
+  and a driving agent should have to adapt once, not twice. *Demoable:* profile
+  → draft → approve → a gated, product-grounded score. **This is the first phase
+  where recommendations can be grounded in *this* product** — the counterpart to
+  Phase 3's "first genuinely useful" milestone.
+- **7d — Staleness and drift.** Scores made against an older `brief_version` are
+  flagged stale in the ranked table and watch list; legacy scores with no
+  `brief_version` count as stale; the repo profile reports commits and changed
+  paths since the approved brief's `derived_from_commit`. Purely additive
+  visibility, no interface change. *Demoable:* approve v1, score, approve v2,
+  and see the v1 scores flagged.
+
 ## 4. Testing Strategy
 
 Teletran itself never calls a model (PRD §5) — a genuinely useful property for
@@ -121,12 +194,56 @@ exercised without any LLM involved.
   mocked-source `collect` → simulated MCP tool calls (`submit_score` →
   `greenlight` → `start_build_checkpoint` → `report_outcome`) → assert final
   ledger/report state. No real network calls or real git remotes required.
+- Phase 7's integration test runs the brief loop end to end: repo profile →
+  `submit_product_brief` → a refused `submit_score` (no approved brief yet) →
+  `approve_product_brief` (asserting the config diff) → a gated, structured
+  score → a revised brief → the earlier score flagged stale. Repo-profile tests
+  need a real temporary git repo, the same way the `git_ops` tests do.
 
 ## 5. Open Decisions to Confirm Before Coding Starts
 
-- Confirm the official `mcp` Python SDK is the right fit once we actually look
-  at its API surface (resources/tools shape) — flagged as a checkpoint, not a
-  blocker, since the PRD's tool/resource contract (§16) was designed to be
-  SDK-agnostic.
-- Confirm GitHub as the first Collector source (reasoning above) rather than
-  arXiv — open to swapping if you have a different priority.
+**Resolved**
+
+- ~~Confirm the official `mcp` Python SDK~~ — confirmed in Phase 3: its
+  `MCPServer` decorator API maps directly onto the PRD §16 contract, over stdio.
+- ~~Confirm GitHub as the first Collector source~~ — confirmed; built in Phase 1.
+- **Brief version history** — stored explicitly: one structured file per version
+  under `poc-results/briefs/`, with `product-brief.md` rendered from the current
+  approved version, so it works identically without git (PRD §12.6, §13.2).
+- **Brief shape** — structured fields; Teletran checks required sections are
+  present and renders the markdown (PRD §12.6, §16).
+- **The four PRD defaults** — approved as written: approval replaces the four
+  config fields (with the diff as the safeguard), `relevance_threshold` defaults
+  to 3, legacy scores count as stale, and the Profiler is a separate role.
+- **Config write-back** — `ruamel.yaml`, editing only the four approved fields in
+  place, so comments and ordering elsewhere in `poc-mas.yaml` survive (vetting in
+  §1). Implementation note: ruamel re-emits list indentation in its own style,
+  which matches the PyYAML output `teletran init` writes, so init-generated
+  configs won't churn; a hand-indented list elsewhere in the file may be
+  re-indented, with its values unchanged.
+
+**Open for Phase 7**
+
+None — every Phase 7 decision is resolved above.
+## 6. Backlog (not yet phased)
+
+Carried from the first live trial's findings; not part of the Product Brief work.
+
+- `abandon_poc` — removes a POC's worktree, never its branch (PRD §13) — plus
+  making `create_poc_branch` idempotent, so re-greenlighting can't hard-fail.
+- A clearer `repo_issues` 404 message: "not found, or private with no
+  `token_env` configured."
+- One retry with backoff for Collector sources, so a single slow response
+  doesn't silently lose a source for a whole cycle.
+- README: lead with a project-level `.mcp.json`; note that an agent's permission
+  mode may block `pip install` / `teletran init`; document the reconnect cycle
+  for picking up a local build.
+- Collector: drop or deprioritise candidates with empty descriptions.
+- PRD §20 items: symbol outlines (`teletran[structure]`), companion MCP server
+  docs, bioRxiv as a source.
+- **Choose a license before the repo ever goes public.** Deliberately unlicensed
+  for now, which means all rights reserved by default. The stated preference is
+  as restrictive as possible, which points toward a proprietary or
+  source-available license rather than an OSI open-source one. Note that making a
+  repo public on GitHub lets other users view and fork it under GitHub's Terms of
+  Service even when no license is present.

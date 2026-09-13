@@ -25,7 +25,10 @@ low-overhead loop instead of a one-off exercise.
 ## 3. Goals
 
 - Continuously surface developments relevant to a specific product/field.
-- Rank candidates by relevance, impact, feasibility, and time-to-signal.
+- Ground every recommendation in an explicit, human-verified understanding of
+  *this* product — why a candidate matters here, and what it would change here.
+- Rank candidates by relevance, impact, feasibility, and time-to-signal, with
+  relevance acting as a gate rather than one term in a sum.
 - Keep a human firmly in control of what gets attempted (gated by default).
 - Run each attempt in isolation, cheaply, with an explicit stop condition.
 - Preserve the outcome — pass, fail, or inconclusive — as durable memory that
@@ -62,12 +65,13 @@ structure, memory, and workflow; the user's own agent supplies intelligence.
               ▼
  ┌─────────────────────────────────────────────────────────────────────────────┐
  │                          Teletran MCP Server + Store                        │
- │  resources: config, context-docs, rubric, pending candidates, ledger,       │
- │             ranked-table, poc/{id}                                          │
- │  tools: submit_score, greenlight, reject, start_build_checkpoint,           │
- │         report_outcome, run_collector                                      │
+ │  resources: config, context-docs, repo-profile, product-brief, rubric,      │
+ │             pending candidates, ranked-table, watch-list, ledger, poc/{id}  │
+ │  tools: submit_product_brief, approve_product_brief, submit_score,          │
+ │         dismiss, greenlight, reject, start_build_checkpoint,                │
+ │         report_outcome, run_collector                                       │
  │  store: poc-mas.yaml (config) · ledger · poc-results/ (durable memory)      │
- └────────────┬──────────────────────────────────────────────────────────────┘
+ └────────────┬────────────────────────────────────────────────────────────────┘
               │ MCP (tools + resources)
               ▼
  ┌─────────────────────────────────────────────────────────────────────────────┐
@@ -88,9 +92,10 @@ a stated assumption/risk, not a guarantee.
 
 | Role | Who performs it | Reasoning required? |
 |---|---|---|
+| **Profiler** | The user's driving agent, via `submit_product_brief` — reads `poc-mas://repo-profile`, the repo itself, and (where the repo leaves gaps) the human | Yes |
 | **Collector** | Teletran's own scheduled job | No — mechanical fetch + dedup only |
-| **Analyst** (score/rank) | The user's driving agent, via `submit_score` | Yes |
-| **Gatekeeper** | The human, via the driving agent | Yes (human judgment) |
+| **Analyst** (score/rank) | The user's driving agent, via `submit_score` / `dismiss`, grounded in the approved Product Brief | Yes |
+| **Gatekeeper** | The human, via the driving agent — approves the Product Brief, then greenlights or rejects | Yes (human judgment) |
 | **Builder** | The user's driving agent, using its own coding/git tools | Yes |
 | **Reporter** | The user's driving agent, via `report_outcome` | Yes (summarizing) |
 
@@ -107,26 +112,59 @@ Before scoring a new candidate, the driving agent checks it against
 actually protects the "don't re-litigate rejected ideas" goal; the Collector's
 pass alone isn't strong enough to carry that on its own.
 
+**The Profiler exists because relevance can only be judged against an
+understanding of the product, and that understanding has to be explicit.** In
+the first live trial, the scoring agent *did* build a real model of the product
+by exploring the repo — its rationales referenced the product's actual imaging
+modality and tech stack — but that model lived only in one session's context:
+never reviewed, never persisted, and never fed back into what the Collector
+searched for. Every candidate stayed generic, so every rationale was
+necessarily a "why not." The Profiler turns that implicit understanding into
+the Product Brief (§8.1, §12.6): written once, verified by the human once, and
+used by every step after it.
+
 ## 7. POC Lifecycle (state machine)
 
 ```
-pending → scored → greenlit → in-progress → completed-pass
-                 ↘ rejected              ↘ completed-fail
-                                          ↘ inconclusive
-                                          ↘ killed-early
+pending ─┬─→ dismissed                    (triaged out, never scored)
+         │
+         └─→ scored ─┬─→ watching         (relevance below threshold, §9)
+                     ├─→ rejected
+                     └─→ greenlit ─→ in-progress
+                                     │
+                                     ├─→ completed-pass
+                                     ├─→ completed-fail
+                                     ├─→ inconclusive
+                                     └─→ killed-early
 ```
 
-- `pending` — raw candidate from the Collector, not yet scored.
-- `scored` — the driving agent has submitted a rubric score; appears in the
-  ranked table awaiting a human decision.
+- `pending` — raw candidate from the Collector, not yet looked at.
+- `dismissed` — the Analyst looked and judged it not worth scoring (no usable
+  description, not a tool at all, clearly off-domain), recorded with a reason via
+  `dismiss`. Distinct from `rejected`, which is a human decision on a *scored*
+  candidate. Without this state, "reviewed and waved off" and "never looked at"
+  were indistinguishable in the ledger.
+- `scored` — the Analyst submitted a score grounded in the approved Product
+  Brief, and relevance met `relevance_threshold`; appears in the ranked table
+  awaiting a human decision.
+- `watching` — scored, but relevance fell below `relevance_threshold` (§9). Kept
+  and visible via `poc-mas://watch-list`, but out of the ranked table: adjacent
+  work worth monitoring, not acting on. A later re-score (for example after a
+  brief revision) can move it back to `scored`.
 - `rejected` — human declined; ledger records `decision_reason` (and optionally
   `cooldown_until`) so the same idea isn't re-surfaced without new information.
 - `greenlit` — human approved; a `poc/<id>-<slug>` branch is created.
-- `in-progress` — Builder is working; checkpointed via `start_build_checkpoint`.
+- `in-progress` / `needs-attention` — Builder is working, checkpointed via
+  `start_build_checkpoint`; flips to `needs-attention` on a reported deviation or
+  an exceeded budget (§14).
 - `completed-pass` / `completed-fail` / `inconclusive` — Builder finished; outcome
   and evidence recorded via `report_outcome`.
 - `killed-early` — the POC's own pre-declared kill criteria (or a hard budget
   limit) triggered a stop before completion.
+
+**Scoring is locked until a Product Brief is approved (§8.1).** A score made
+against an older brief version is *stale* — a visible flag, not a state: the
+candidate keeps its place in the ranked table or watch list until re-scored.
 
 ## 8. Gating & Autonomy
 
@@ -138,16 +176,83 @@ pending → scored → greenlit → in-progress → completed-pass
     is not recommended. Auto mode is intentionally conservative: a high score
     threshold and a small `top_n`, so it only ever auto-picks the clearest cases.
 
+### 8.1 Understanding Gate: the Product Brief
+
+The greenlight gate controls what gets *built*. This earlier gate controls what
+gets *scored*: **no candidate can be scored until a human-approved Product Brief
+exists**, and `submit_score` refuses otherwise. A score only means something
+relative to an understanding of the product, so that understanding has to be
+explicit and verified before any score built on it is trusted.
+
+**Flow:**
+
+1. **Profile.** The driving agent reads `poc-mas://repo-profile` (§12.7), a
+   model-free map of the repo, then uses its own native tools to read what the
+   map points at: README, docs, plans, changelogs, open issues.
+2. **Interview.** Where the repo leaves real gaps — goals, what "impactful"
+   means for this product, constraints that aren't written down — the agent
+   asks the human a few targeted questions. Configurable via `brief.interview`:
+   `adaptive` (default: ask only about gaps), `always`, or `off`.
+3. **Draft.** The agent submits the brief via `submit_product_brief` (§12.6).
+   A draft never unlocks scoring.
+4. **Review.** The human reads the brief. This is the highest-leverage
+   checkpoint in the system: one page, reviewed once, instead of auditing every
+   rationale later. If the agent's model of the product is wrong, it is caught
+   here — before it shapes every score.
+5. **Approve.** `approve_product_brief`, called by the agent on the human's
+   instruction (the same pattern as `greenlight`). Approval increments the brief
+   version and unlocks scoring; writes the proposed `domain_tags`, `exclusions`,
+   `known_gaps` and `known_constraints` into `poc-mas.yaml` — editing only
+   those four fields in place, so hand-written comments and ordering elsewhere
+   in the file survive — and returns a before/after diff so nothing in the
+   config changes silently; and records the
+   commit the brief was derived from.
+
+**Revisions are on demand, never automatic.** To make "is it time?" answerable,
+`poc-mas://repo-profile` reports drift since the approved brief's commit
+(commits since, paths changed). When a revised brief is approved, scores made
+against an earlier version are **marked stale, not removed**: each keeps its
+place in the ranked table or watch list, visibly flagged with the version it was
+made against, and the Analyst is prompted to re-score. That keeps revisions
+non-destructive, consistent with the passive-visibility approach in §10 and §14.
+
+**Why the brief proposes config rather than living beside it.** The structured
+product fields in `poc-mas.yaml` (§12.1) exist to drive mechanical collection,
+but nothing ever filled them. The first live trial ran with every one empty, so
+the Collector searched on three hand-picked keywords while the scoring agent
+already knew far more specific terms. Having the brief *propose* those fields and
+approval *apply* them keeps `poc-mas.yaml` the single source of truth for the
+model-free Collector, while letting that understanding flow into what gets
+collected.
+
 ## 9. Ranking Rubric
 
 - Dimensions: **relevance**, **impact**, **feasibility/complexity** (inverse),
-  **time-to-signal**.
+  **time-to-signal**, each scored **1–5, higher is better on every dimension**
+  (feasibility 5 = most tractable, time-to-signal 5 = fastest). The scale is
+  published in `poc-mas://rubric` and enforced by `submit_score`.
+- **Relevance is a gate, not just a term in the sum.** A weighted sum lets
+  "easy" compensate for "irrelevant": in the first live trial, a set of study
+  notes the scoring agent itself called "not a specific reusable tool" tied for
+  first place on high feasibility and time-to-signal alone, landing near the
+  middle of the scale. Candidates whose relevance is below `relevance_threshold`
+  (default `3`) go to `watching` instead of the ranked table (§7). Above the
+  gate, ranking remains a weighted sum, which keeps it explainable.
 - Weights are configurable per product; **default profile favors impact**.
-- Each score is accompanied by a written rationale — never a bare number — so a
-  human can sanity-check the reasoning, not just trust a total.
-- Every score is stamped with the weights used at the time (`score_history`),
-  since weights may change over the life of the ledger and comparisons across
-  time need that context.
+- **Every score must be grounded in the approved Product Brief** (§8.1), through
+  required structured fields rather than one free-text rationale:
+  - `product_fit` — which specific goal, gap, or constraint of *this* product
+    the candidate addresses, as described in the brief.
+  - `impact_for_product` — what concretely changes for this product if the
+    hypothesis holds.
+  - `references` — the evidence the score rests on.
+
+  Teletran cannot judge whether that reasoning is *good* — it has no model, by
+  design — but it can require its *shape*, so a generic "could be relevant" is
+  visibly thin rather than indistinguishable from real analysis.
+- Every score is stamped with the weights used and the **brief version** it was
+  made against (`score_history`), since both change over the life of the ledger
+  and comparisons across time need that context.
 
 ## 10. Notification Stance (v1)
 
@@ -174,17 +279,26 @@ Structured fields used for cheap, mechanical filtering — kept deliberately
 small:
 
 - `product_name`, one-line `description`
-- `domain_tags` — e.g. `["computer vision", "object detection", "edge inference"]`
+- `domain_tags` — search terms for the Collector, e.g.
+  `["computer vision", "object detection", "edge inference"]`
 - `tech_stack`
 - `repo_location`, `base_branch` (default `main`; teams may point this at `develop`)
 - `known_constraints` — latency budget, hardware targets, compliance, cost ceiling
 - `known_gaps` — explicit backlog/pain points; feeds the repo-issues source and
   relevance scoring directly
-- `exclusions` — explicitly out-of-bounds areas
-- `context_docs` — **list of paths to full PRD/strategy documents** (like this
-  one) that the driving agent reads in full for judgment calls that can't be
-  reduced to tags. This is what keeps the structured config from being too thin
-  to support good relevance/impact judgments.
+- `exclusions` — explicitly out-of-bounds areas; also applied as negative terms
+  in the Collector's queries
+- **`domain_tags`, `known_constraints`, `known_gaps` and `exclusions` are
+  normally written by approving a Product Brief** (§8.1), which proposes them.
+  They can still be hand-edited, but in practice nobody fills them in by hand:
+  the first live trial ran with every one of them empty.
+- `context_docs` — paths to PRD/strategy documents the driving agent reads in
+  full. Still honoured, as an *input* to the Product Brief, but no longer the
+  only route to product understanding: most repos never list any, which is why
+  the brief derives that understanding from the repo itself.
+- `relevance_threshold` — minimum relevance (1–5) for a scored candidate to
+  enter the ranked table rather than `watching` (§9). Default `3`.
+- `brief.interview` — `adaptive` (default) | `always` | `off` (§8.1).
 - optional overrides: `rubric_weights`, extra `sources`
 - `reviewers` — optional; defaults to whoever runs the review command. Only
   needed if a team wants named reviewers surfaced.
@@ -202,7 +316,8 @@ small:
 - `relevance_rationale` — why this matters to *this* product
 - `references` — links, articles, repos, papers
 - `score_breakdown` — relevance / impact / feasibility / time-to-signal, weighted
-  total, plus rationale text
+  total, the grounding fields (`product_fit`, `impact_for_product`,
+  `references`), and the `brief_version` it was made against (§9)
 - `minimum_steps` — the actual validation plan
 - `success_criteria` — explicit, falsifiable "signs of oil"
 - `kill_criteria` — stop condition, checked *during* the build
@@ -216,13 +331,21 @@ small:
 ### 12.4 Ledger Entry (persistent memory across all runs)
 
 - `id`, normalized title (for fuzzy dedup against future scans)
+- `summary` — what the source itself said (e.g. a repo description), kept next
+  to the score so a reviewer sees the Collector's raw signal alongside the
+  agent's inference
 - `first_seen_at` / `last_seen_at`
-- `status`, `score_history` (list of `{date, weights_used, score, rationale}`)
-- `decision_reason` — why rejected/killed; checked before ever re-suggesting
-  the same idea
+- `status` (§7)
+- `score_history` — one entry per scoring, each with `date`, `weights_used`,
+  `brief_version`, the four scores, and the grounding fields `product_fit`,
+  `impact_for_product` and `references`. A score is **stale** when its
+  `brief_version` is older than the currently approved brief (§8.1).
+- `decision_reason` — why dismissed, rejected, or killed; checked before ever
+  re-suggesting the same idea
 - `cooldown_until` — optional, for "not now" vs. permanent "no"
 - links: source, PRD, branch(es)
-- `schema_version`
+- `schema_version`. Score entries written before the Product Brief existed carry
+  no `brief_version`; they still load, and are treated as stale.
 
 ### 12.5 `poc-results/` Directory (durable memory, decoupled from code)
 
@@ -234,6 +357,9 @@ poc-results/
     <id>.yaml         (one entry per candidate/POC — sharded for git-friendly
                         diffs and low write-conflict surface; see §13.1)
   collector.log
+  product-brief.md   (rendered current approved Product Brief — §12.6)
+  briefs/
+    v<n>.yaml         (structured source of every brief version, draft or approved)
   <id>/
     report.md        (the outcome half of the per-POC PRD)
     run-state.json    (resume checkpoint — see §15)
@@ -243,6 +369,68 @@ Deleting every `poc/*` branch never touches this directory — discarding all th
 experimental code and keeping the memory of what was learned are independent
 operations. This also leaves room for swapping the backing store for a richer
 memory system later without touching the rest of the design.
+
+### 12.6 Product Brief (`poc-results/product-brief.md`)
+
+The explicit, human-verified understanding of the product that every score is
+grounded in (§8.1). The agent submits it as **structured fields**; Teletran
+checks that every required section is present and renders the markdown. That is
+the same "enforce shape, not judgment" principle as the score fields, and it
+keeps the proposed config machine-readable for write-back.
+
+**Versioned explicitly, not through git history.** Each version is stored as its
+own structured file under `poc-results/briefs/` (`v1.yaml`, `v2.yaml`, …) with a
+`status` of `draft` or `approved`, and `product-brief.md` is the rendered current
+approved version. Explicit storage means history works identically when git is
+disabled (§13.2), and a stale score can always be read against the exact
+understanding it was made under.
+
+- `brief_version`, `status` (`draft` | `approved`), `approved_at`
+- `derived_from_commit` — the commit the brief was built against; the anchor for
+  the drift signal in §12.7
+- **What the product does** — purpose, users, the problem it solves
+- **Current approach** — architecture, stack, key techniques, data
+- **Where it's heading** — active plans, roadmap items, open issues that
+  indicate direction
+- **Known limitations** — what currently doesn't work well
+- **Constraints** — hardware, compliance, data availability, anything that rules
+  options out
+- **Interview notes** — the questions the agent asked and the human's answers
+  (§8.1), so intent that was never written down becomes part of the reviewed,
+  versioned record
+- **Sources** — which files, issues and docs the brief was built from
+- **Proposed config** — `domain_tags`, `exclusions`, `known_gaps`,
+  `known_constraints`, applied to `poc-mas.yaml` on approval
+
+### 12.7 Repo Profile (`poc-mas://repo-profile`)
+
+A **model-free**, deterministic map of the host repo, computed on request. It is
+the Profiler's starting point, and it is the same for every agent and session.
+
+- Tracked file tree (`git ls-files`, so `.gitignore` is respected), with language
+  mix by extension
+- Dependency manifests present (`pyproject.toml`, `requirements*.txt`,
+  `package.json`, `environment.yml`, …)
+- Discovered high-signal docs: README, `docs/`, plan and roadmap files,
+  changelogs, and any `context_docs`
+- Recent activity: most-changed paths and recent commit subjects
+- **Drift since the approved brief** — commits and changed paths since its
+  `derived_from_commit`; the on-demand refresh signal (§8.1)
+
+It is a **map, not a pack**: it tells the agent where to look instead of
+concatenating file contents. The agent already has native file access, and
+dumping contents would burn context, scale badly on large repos, and risk
+copying secrets into committed artifacts.
+
+**No new dependencies** — everything above is `git` plus the standard library.
+Evaluated and declined as dependencies (2026-09): `gitingest`, the Python
+`repomix` port, `code2prompt` and `files-to-prompt`, which are packers and are
+variously stale or unofficial; `serena-agent`, which carries 33 exact-pinned
+dependencies including a vendor LLM SDK, contradicting §5's vendor neutrality;
+and `tree-sitter-language-pack`, which despite describing itself as pre-compiled
+grammars is built around downloading native parser libraries from a remote
+manifest at runtime — not acceptable for a tool that runs inside private
+repositories. Symbol-level outlines are a future optional extra (§20).
 
 ## 13. Branch & Repo Workflow
 
@@ -346,15 +534,35 @@ rather than implying otherwise.
 - `poc-mas://config`
 - `poc-mas://context-docs` — one JSON manifest of `{path: content}` for every
   path in `config.context_docs`, rather than one resource per file
-- `poc-mas://rubric`
+- `poc-mas://repo-profile` — the model-free repo map, including drift since the
+  approved brief (§12.7)
+- `poc-mas://product-brief` — the current brief, its status and version (§12.6)
+- `poc-mas://rubric` — dimensions, the 1–5 scale, weights, `relevance_threshold`
 - `poc-mas://candidates/pending`
 - `poc-mas://ledger`
-- `poc-mas://ranked-table`
+- `poc-mas://ranked-table` — scored candidates above the relevance gate, with
+  stale scores flagged
+- `poc-mas://watch-list` — scored candidates below the relevance gate (§7, §9)
 - `poc-mas://poc/{id}`
 
 ### Tools (writes — Teletran records decisions the driving agent already made)
 
-- `submit_score(candidate_id, scores, rationale, references)`
+- `submit_product_brief(what_it_does, current_approach, direction,
+  limitations, constraints, interview_notes, sources, proposed_config)` —
+  submits a draft Product Brief as structured fields; Teletran checks every
+  required section is present, stores it as the next version, and renders the
+  markdown (§12.6). Never unlocks scoring on its own
+- `approve_product_brief(notes?)` — the human's approval, called by the agent on
+  instruction: increments the version, unlocks scoring, writes the proposed
+  fields into `poc-mas.yaml` in place (preserving comments), returns the
+  before/after diff, and marks scores
+  made against earlier versions stale (§8.1)
+- `dismiss(id, reason)` — "looked at it, not worth scoring": moves a pending
+  candidate to `dismissed` (§7)
+- `submit_score(candidate_id, relevance, impact, feasibility, time_to_signal,
+  product_fit, impact_for_product, references)` — refuses without an approved
+  brief (§8.1); rejects scores outside 1–5; routes to `watching` below the
+  relevance gate (§9); stamps `brief_version`
 - `greenlight(id, notes?)` — also creates the POC branch
 - `reject(id, reason)` — updates the ledger, optional cooldown
 - `start_build_checkpoint(id, step, self_check: {on_track, resource_trend,
@@ -393,9 +601,17 @@ rather than implying otherwise.
 
 - Assumes the user's chosen agent speaks MCP. Solid on Claude today; variable
   on the OpenAI side — treat as a risk to revisit, not a guarantee.
-- Quality of ranking depends entirely on the driving agent's judgment at
-  scoring time — Teletran can't itself sanity-check a bad score, only store it
-  with its rationale for a human to catch.
+- Quality of ranking still depends on the driving agent's judgment at scoring
+  time; Teletran can't sanity-check a bad score. The Product Brief (§8.1)
+  narrows this rather than removing it: the understanding every score is
+  grounded in is now explicit and human-verified, and the structured score
+  fields make thin reasoning visible — but a well-shaped score can still be
+  wrong.
+- **Collection has a relevance ceiling that scoring can't lift.** Keyword search
+  against general indexes dilutes niche domains, and filtering removes noise
+  without creating relevance. The brief raises the ceiling by supplying
+  specific, derived search terms, but for highly specialised products, papers
+  are likely a better source than code repositories (see §20).
 - Passive-only notification (§10) risks an unreviewed backlog if not paired
   with user discipline; revisit if this proves true in practice.
 
@@ -405,3 +621,13 @@ rather than implying otherwise.
 - Active notification integrations (§10).
 - A richer memory backend behind `poc-results/` (the "memory palace" idea).
 - Auto-mode threshold tuning beyond a fixed conservative default.
+- **Symbol-level outlines** in the repo profile, as an optional
+  `teletran[structure]` extra using per-language tree-sitter grammar packages,
+  which ship their compiled grammar inside the wheel (verified for
+  `tree-sitter-python`; each further language to be checked before adoption).
+- **Companion MCP servers** for deeper semantic code navigation — e.g. Serena
+  (language-server-backed) or Repomix — documented as running *alongside*
+  Teletran, never as dependencies of it.
+- **bioRxiv** and similar preprint servers as Collector sources, for
+  specialised scientific domains where relevant work appears as papers long
+  before it appears as code.
