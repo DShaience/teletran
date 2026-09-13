@@ -11,6 +11,7 @@ from pathlib import Path
 
 from mcp.server import MCPServer
 
+from ..brief import SECTION_TITLES, current_draft, latest_approved, render_markdown
 from ..config import DEFAULT_CONFIG_FILENAME, load_config
 from ..ledger import list_entries, load_entry
 from ..models import LedgerEntry, POCStatus
@@ -46,6 +47,11 @@ def register(server: MCPServer, repo_root: Path) -> None:
             {
                 "weights": config.rubric_weights,
                 "relevance_threshold": config.relevance_threshold,
+                "grounding": (
+                    "Every score must be grounded in the approved Product Brief "
+                    "(poc-mas://product-brief): product_fit, impact_for_product and "
+                    "references are required."
+                ),
                 "relevance_gate": (
                     "Relevance gates entry to the ranked table. A candidate scored below "
                     "relevance_threshold goes to poc-mas://watch-list instead: a weighted "
@@ -100,6 +106,30 @@ def register(server: MCPServer, repo_root: Path) -> None:
         """A model-free map of the host repo (PRD §12.7): where to look, never file
         contents. The starting point for drafting the Product Brief."""
         return json.dumps(build_repo_profile(repo_root, _config().context_docs), indent=2)
+
+    @server.resource("poc-mas://product-brief")
+    def get_product_brief() -> str:
+        """The approved Product Brief every score is grounded in, any draft awaiting the
+        human's review, and what a brief has to contain (PRD §8.1, §12.6)."""
+        approved = latest_approved(repo_root)
+        draft = current_draft(repo_root)
+        return json.dumps(
+            {
+                "approved": approved.model_dump(mode="json") if approved else None,
+                "draft": draft.model_dump(mode="json") if draft else None,
+                "draft_for_review": render_markdown(draft) if draft else None,
+                "interview_mode": _config().brief.interview,
+                "required": [*SECTION_TITLES, "sources", "domain_tags"],
+                "process": (
+                    "Scoring is locked until a brief is approved. Read poc-mas://repo-profile "
+                    "and the docs it points at; interview the human per interview_mode "
+                    "(adaptive: only about what the repo leaves unclear); submit the draft "
+                    "with submit_product_brief; show the human draft_for_review; call "
+                    "approve_product_brief only once they explicitly approve."
+                ),
+            },
+            indent=2,
+        )
 
     @server.resource("poc-mas://ledger")
     def get_ledger() -> str:

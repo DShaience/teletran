@@ -52,6 +52,11 @@ def current_branch(repo_root: Path) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def head_commit(repo_root: Path) -> str | None:
+    result = _run_git(repo_root, ["rev-parse", "HEAD"], check=False)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def commit_base_branch(repo_root: Path, message: str, paths: list[str], base_branch: str) -> str:
     """Commits Teletran's own bookkeeping on the base branch, per the commit protocol
     in PRD §13.1 -- called only after report_outcome and after each Collector run,

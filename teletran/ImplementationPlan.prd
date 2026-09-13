@@ -224,6 +224,8 @@ exercised without any LLM involved.
   which matches the PyYAML output `teletran init` writes, so init-generated
   configs won't churn; a hand-indented list elsewhere in the file may be
   re-indented, with its values unchanged.
+- **Approval commits** — `approve_product_brief` commits the brief and the
+  `poc-mas.yaml` change together on the base branch (PRD §13.1).
 
 **Open for Phase 7**
 

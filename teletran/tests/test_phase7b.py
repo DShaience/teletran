@@ -90,13 +90,22 @@ def test_excludes_teletran_bookkeeping(product_repo: Path) -> None:
     _write(product_repo, "poc-mas.yaml", "product_name: Widget\n")
     _write(product_repo, "poc-results/ledger/gh--a--b.yaml", "id: x\n")
     _commit(product_repo, "Collector run: fetched=1 new=1", "poc-mas.yaml", "poc-results")
+    _write(product_repo, "poc-results/briefs/v1.yaml", "brief_version: 1\n")
+    _commit(product_repo, "Approve Product Brief v1", "poc-results")
+    _write(product_repo, "poc-results/gh--a--b/report.md", "# Report\n")
+    _commit(product_repo, "Report outcome for gh--a--b: completed-pass", "poc-results")
 
     profile = build_repo_profile(product_repo)
     dumped = json.dumps(profile)
+    commits = profile["recent_activity"]["recent_commits"]
 
     assert "poc-results" not in dumped
     assert "poc-mas.yaml" not in dumped
-    assert all("Collector run" not in c for c in profile["recent_activity"]["recent_commits"])
+    assert not any(
+        marker in commit
+        for commit in commits
+        for marker in ("Collector run", "Approve Product Brief", "Report outcome for")
+    )
 
 
 def test_recent_activity_reports_commits_and_changed_paths(product_repo: Path) -> None:

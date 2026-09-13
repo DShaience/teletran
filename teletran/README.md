@@ -101,6 +101,14 @@ POC in its own git worktree on a `poc/<id>-<slug>` branch (or a directory
 copy if git isn't available) -- either way, the main working tree is never
 disturbed.
 
+**Scoring is locked until you approve a Product Brief.** The agent first reads
+`poc-mas://repo-profile` (a map of your repo), explores what it points at, asks
+you about anything the repo doesn't make clear (`brief.interview`: `adaptive`,
+`always` or `off`), and submits a draft with `submit_product_brief`. Review it via
+`poc-mas://product-brief`, and tell the agent to approve it once you agree.
+Approval writes the brief's search terms and exclusions into `poc-mas.yaml`
+(keeping your comments) and commits the brief and that change together.
+
 **Registering it with Claude Code**, from inside the repo Teletran is
 watching:
 
@@ -140,6 +148,7 @@ rest.
 | `builder_budget_minutes` | Advisory Builder budget (PRD §14) -- flags over-budget, can't force a stop. |
 | `exclusions` | Out-of-bounds areas. The Collector drops candidates whose title or description matches one (whole words, case-insensitive), and excludes them in source queries where the source's search syntax allows. |
 | `relevance_threshold` | Minimum relevance (1-5, default 3) for a scored candidate to enter the ranked table; below it, the candidate goes to the watch list. |
+| `brief.interview` | How the agent interviews you while drafting the Product Brief: `adaptive` (default; only about what the repo leaves unclear), `always`, or `off`. |
 
 ## Status
 

@@ -10,6 +10,8 @@ from teletran.ledger import load_entry, save_entry
 from teletran.mcp_server.server import build_server
 from teletran.models import LedgerEntry, POCStatus
 
+from brief_helpers import approve_minimal_brief
+
 
 def _init_repo(tmp_path: Path, **config_overrides) -> Path:
     config = ProductConfig(product_name="Widget", **config_overrides)
@@ -96,6 +98,7 @@ def test_submit_score_updates_status_and_computes_weighted_total(tmp_path: Path)
         tmp_path,
         rubric_weights={"relevance": 1.0, "impact": 2.0, "feasibility": 1.0, "time_to_signal": 1.0},
     )
+    approve_minimal_brief(repo_root)
     save_entry(repo_root, _entry("c1", "Candidate one"))
     server = build_server(repo_root)
 
@@ -109,7 +112,9 @@ def test_submit_score_updates_status_and_computes_weighted_total(tmp_path: Path)
                 "impact": 4.0,
                 "feasibility": 2.0,
                 "time_to_signal": 1.0,
-                "rationale": "Looks promising",
+                "product_fit": "Fits the pipeline.",
+                "impact_for_product": "Speeds it up.",
+                "references": ["https://example.com"],
             },
         )
     )
@@ -117,7 +122,8 @@ def test_submit_score_updates_status_and_computes_weighted_total(tmp_path: Path)
     assert "weighted_total=14.00" in result  # 3 + 4*2 + 2 + 1
     entry = load_entry(repo_root, "c1")
     assert entry.status == POCStatus.SCORED
-    assert entry.score_history[-1].score.rationale == "Looks promising"
+    assert entry.score_history[-1].score.product_fit == "Fits the pipeline."
+    assert entry.score_history[-1].brief_version == 1
 
 
 def test_submit_score_unknown_id_returns_error_without_raising(tmp_path: Path) -> None:
@@ -134,7 +140,9 @@ def test_submit_score_unknown_id_returns_error_without_raising(tmp_path: Path) -
                 "impact": 1.0,
                 "feasibility": 1.0,
                 "time_to_signal": 1.0,
-                "rationale": "n/a",
+                "product_fit": "n/a",
+                "impact_for_product": "n/a",
+                "references": ["n/a"],
             },
         )
     )

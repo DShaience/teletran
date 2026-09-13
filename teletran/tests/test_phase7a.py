@@ -19,9 +19,12 @@ from teletran.ledger import list_entries, load_entry, save_entry
 from teletran.mcp_server.server import build_server
 from teletran.models import Candidate, LedgerEntry, POCStatus
 
+from brief_helpers import approve_minimal_brief
+
 
 def _init_repo(tmp_path: Path, **overrides) -> Path:
     save_config(ProductConfig(product_name="Widget", **overrides), tmp_path / DEFAULT_CONFIG_FILENAME)
+    approve_minimal_brief(tmp_path)  # scoring is gated on an approved brief
     return tmp_path
 
 
@@ -89,7 +92,9 @@ def _score(server, candidate_id: str, relevance: float) -> str:
             "impact": 3,
             "feasibility": 3,
             "time_to_signal": 3,
-            "rationale": "test",
+            "product_fit": "Fits the pipeline.",
+            "impact_for_product": "Speeds it up.",
+            "references": ["https://example.com"],
         },
     )
 

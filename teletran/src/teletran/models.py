@@ -66,7 +66,12 @@ class ScoreBreakdown(BaseModel):
     feasibility: float
     time_to_signal: float
     weighted_total: float
-    rationale: str
+    product_fit: Optional[str] = None
+    impact_for_product: Optional[str] = None
+    references: list[str] = Field(default_factory=list)
+    rationale: Optional[str] = None
+    """Free-text rationale from before scores were grounded in the Product Brief;
+    kept so older ledger entries still load."""
 
 
 class ScoreHistoryEntry(BaseModel):
@@ -74,6 +79,9 @@ class ScoreHistoryEntry(BaseModel):
 
     date: datetime
     weights_used: dict[str, float]
+    brief_version: Optional[int] = None
+    """The approved brief this score was grounded in. None for scores that predate the
+    Product Brief, which count as stale (PRD §8.1)."""
     score: ScoreBreakdown
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import yaml
 from pydantic import BaseModel, Field
@@ -27,6 +27,12 @@ class SourceConfig(BaseModel):
     token_env: Optional[str] = None
     repo: Optional[str] = None
     """GitHub 'owner/name' -- used by the repo_issues source to know which repo to watch."""
+
+
+class BriefConfig(BaseModel):
+    interview: Literal["adaptive", "always", "off"] = "adaptive"
+    """Whether the Profiler interviews the human while drafting the Product Brief: only
+    where the repo leaves gaps, always, or never (PRD §8.1)."""
 
 
 class ProductConfig(BaseModel):
@@ -55,6 +61,7 @@ class ProductConfig(BaseModel):
     """Minimum relevance for a scored candidate to enter the ranked table; below it the
     candidate goes to the watch list (PRD §9). A weighted sum alone lets high
     feasibility carry an irrelevant candidate up the table."""
+    brief: BriefConfig = Field(default_factory=BriefConfig)
 
 
 def load_config(path: Path) -> ProductConfig:
@@ -68,3 +75,28 @@ def save_config(config: ProductConfig, path: Path) -> None:
         yaml.safe_dump(config.model_dump(mode="json"), sort_keys=False),
         encoding="utf-8",
     )
+
+
+BRIEF_CONFIG_FIELDS = ("domain_tags", "exclusions", "known_gaps", "known_constraints")
+
+
+def apply_brief_fields(path: Path, values: dict[str, list[str]]) -> dict[str, dict[str, list[str]]]:
+    """Writes an approved brief's fields into poc-mas.yaml in place, leaving comments,
+    ordering and every other field untouched (PRD §8.1). Returns a before/after diff
+    per field."""
+    # Imported here so an editable install that predates this dependency fails only at
+    # approval, with a clear error, rather than on every config load.
+    from ruamel.yaml import YAML
+
+    original = path.read_bytes().decode("utf-8")  # read_text would normalise CRLF away
+    round_trip = YAML()
+    data = round_trip.load(original)
+    diff = {}
+    for field in BRIEF_CONFIG_FIELDS:
+        after = list(values.get(field, []))
+        diff[field] = {"before": list(data.get(field) or []), "after": after}
+        data[field] = after
+    newline = "\r\n" if "\r\n" in original else "\n"
+    with path.open("w", encoding="utf-8", newline=newline) as handle:
+        round_trip.dump(data, handle)
+    return diff

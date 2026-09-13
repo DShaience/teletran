@@ -33,7 +33,7 @@ FALLBACK_IGNORED_DIRS = {
 
 # Teletran's own bookkeeping commits (PRD §13.1) would otherwise dominate recent
 # history in any repo where the Collector runs regularly.
-TELETRAN_COMMIT_PATTERNS = ("^Collector run:", "^Report outcome for ")
+TELETRAN_COMMIT_PATTERNS = ("^Collector run:", "^Report outcome for ", "^Approve Product Brief v")
 
 MANIFEST_NAMES = {
     "pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "environment.yml",
