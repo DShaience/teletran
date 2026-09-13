@@ -6,6 +6,8 @@ build-backend = "hatchling.build"
 name = "teletran"
 version = "0.0.1"
 description = "A POC-capable multi-agent system that watches a product's field and proposes validated experiments."
+readme = "README.md"
+authors = [{ name = "Shay Amram" }]
 requires-python = ">=3.10"
 dependencies = [
     "pydantic>=2",

@@ -14,6 +14,22 @@ from pydantic import BaseModel, Field
 CURRENT_SCHEMA_VERSION = 1
 
 
+class SchemaVersionError(Exception):
+    """A stored document's schema_version is newer than this install of Teletran
+    understands (PRD §12.1). Refuse to load rather than silently misinterpret it."""
+
+
+def ensure_schema_version_supported(version: int, source: str) -> None:
+    if version > CURRENT_SCHEMA_VERSION:
+        raise SchemaVersionError(
+            f"{source} was written by a newer version of Teletran (schema_version="
+            f"{version}, this install understands up to {CURRENT_SCHEMA_VERSION}). "
+            "Upgrade Teletran before reading it."
+        )
+    # No migration path exists yet because schema_version has never been bumped
+    # past 1 -- add one here (keyed on the old version) when it first does.
+
+
 class POCStatus(str, Enum):
     """Lifecycle states from MultiPOCAgent.prd §7."""
 

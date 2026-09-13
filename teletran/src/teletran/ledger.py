@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from .models import LedgerEntry
+from .models import CURRENT_SCHEMA_VERSION, LedgerEntry, ensure_schema_version_supported
 
 
 def ledger_dir(repo_root: Path) -> Path:
@@ -22,6 +22,7 @@ def load_entry(repo_root: Path, entry_id: str) -> LedgerEntry | None:
     if not path.exists():
         return None
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    ensure_schema_version_supported(data.get("schema_version", CURRENT_SCHEMA_VERSION), str(path))
     return LedgerEntry.model_validate(data)
 
 
@@ -41,5 +42,6 @@ def list_entries(repo_root: Path) -> list[LedgerEntry]:
     entries = []
     for file in sorted(directory.glob("*.yaml")):
         data = yaml.safe_load(file.read_text(encoding="utf-8"))
+        ensure_schema_version_supported(data.get("schema_version", CURRENT_SCHEMA_VERSION), str(file))
         entries.append(LedgerEntry.model_validate(data))
     return entries

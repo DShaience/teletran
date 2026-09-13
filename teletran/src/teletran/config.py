@@ -8,7 +8,7 @@ from typing import Optional
 import yaml
 from pydantic import BaseModel, Field
 
-from .models import CURRENT_SCHEMA_VERSION
+from .models import CURRENT_SCHEMA_VERSION, ensure_schema_version_supported
 
 DEFAULT_CONFIG_FILENAME = "poc-mas.yaml"
 
@@ -54,6 +54,7 @@ class ProductConfig(BaseModel):
 
 def load_config(path: Path) -> ProductConfig:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    ensure_schema_version_supported(data.get("schema_version", CURRENT_SCHEMA_VERSION), str(path))
     return ProductConfig.model_validate(data)
 
 

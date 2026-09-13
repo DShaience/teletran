@@ -1,0 +1,140 @@
+# teletran
+
+The Teletran package: a stateful [MCP](https://modelcontextprotocol.io) server
+plus a model-free scheduled Collector. It never calls an AI model itself --
+the reasoning (scoring candidates, judging outcomes, writing code) is done by
+whatever MCP-capable agent you already run (Claude Code, etc.) against your
+own subscription. See [`../MultiPOCAgent.prd`](../MultiPOCAgent.prd) for the
+full design and [`../ImplementationPlan.prd`](../ImplementationPlan.prd) for
+how it's built.
+
+## Install
+
+Not yet published to PyPI. In the virtualenv for the repo you want Teletran
+to watch (requires Python 3.10+):
+
+**From a local checkout of this repo** (works immediately, regardless of
+what's pushed to GitHub -- good for trying it right now):
+
+```
+pip install "E:\development\teletran\teletran"
+```
+
+**From GitHub** (once the branch/commit you want is pushed to `origin`):
+
+```
+pip install "git+https://github.com/DShaience/teletran.git@main#subdirectory=teletran"
+```
+
+Replace `@main` with a specific branch, tag, or commit to pin a version.
+`#subdirectory=teletran` is required because the package lives in a
+subdirectory of the repo, not at its root.
+
+Either way, this installs a `teletran` command on your `PATH` inside that
+virtualenv. The source location above has nothing to do with which repo
+Teletran operates on -- that's always whatever `--path` you pass it (default:
+the current directory), so one install can be pointed at any number of repos.
+
+For working on Teletran itself (editable install, with test deps):
+
+```
+pip install -e ".[dev]"
+```
+
+## Quickstart
+
+```
+cd /path/to/the/repo/you/want/teletran/to/watch
+pip install "git+https://github.com/DShaience/teletran.git@main#subdirectory=teletran"
+teletran init --path . --product-name "My Product"
+# edit poc-mas.yaml: at least set domain_tags
+teletran collect --path .          # populate the ledger once, manually
+teletran serve --path .            # then point your MCP-capable agent at this
+```
+
+## Set up a repo
+
+```
+teletran init --path . --product-name "My Product"
+```
+
+This scaffolds `poc-mas.yaml` (the product config), `poc-results/` (the
+durable ledger and outcome reports -- kept separate from any POC's code so
+discarding a POC's branch never loses what was learned from it), and adds a
+`.gitkeep` under the ledger directory.
+
+Edit `poc-mas.yaml` to add at least `domain_tags` (what the Collector
+searches for) and, if you want the `repo_issues` source, a
+`sources.repo_issues.repo: owner/name` entry.
+
+## Run the Collector
+
+```
+teletran collect --path .
+```
+
+Fetches from GitHub, arXiv, your configured repo's issues, and Hacker News;
+dedupes mechanically against the ledger; logs every run to
+`poc-results/collector.log` (including per-source failures, which don't abort
+the cycle). This is what you'd put on a cron job / scheduled task / CI
+schedule -- it needs no AI credentials at all.
+
+## Connect an agent
+
+```
+teletran serve --path .
+```
+
+Runs the MCP server over stdio (local only -- see PRD §18). Point an
+MCP-capable agent (e.g. Claude Code) at this command to drive the actual
+loop: it reads `poc-mas://candidates/pending`, `poc-mas://ledger`,
+`poc-mas://rubric`, and `poc-mas://config`/`context-docs` to reason, then
+calls `submit_score`, `greenlight`, `reject`, `start_build_checkpoint`, and
+`report_outcome` to record what it decided and did. `greenlight` isolates the
+POC in its own git worktree on a `poc/<id>-<slug>` branch (or a directory
+copy if git isn't available) -- either way, the main working tree is never
+disturbed.
+
+**Registering it with Claude Code**, from inside the repo Teletran is
+watching:
+
+```
+claude mcp add teletran -- teletran serve --path .
+```
+
+Or, as a project-level `.mcp.json` (checked into the repo, so anyone opening
+it in Claude Code gets it automatically):
+
+```json
+{
+  "mcpServers": {
+    "teletran": {
+      "command": "teletran",
+      "args": ["serve", "--path", "."]
+    }
+  }
+}
+```
+
+Once connected, just ask the agent to check Teletran's pending candidates and
+work through the ranked list -- it has the resources and tools to do the
+rest.
+
+## Config reference (`poc-mas.yaml`)
+
+| Field | Meaning |
+|---|---|
+| `product_name`, `description` | What this install is watching. |
+| `domain_tags` | Search terms for the Collector's GitHub/arXiv/HN sources. |
+| `context_docs` | Paths to PRD/strategy docs the agent reads in full for judgment calls a tag can't carry. |
+| `base_branch` | Where Teletran's own bookkeeping commits land (default `main`). |
+| `rubric_weights` | Per-dimension weights for `submit_score`; default favors impact. |
+| `sources.<name>.token_env` | Env var name holding a credential -- never the credential itself. |
+| `sources.repo_issues.repo` | `owner/name` for the repo-issues source. |
+| `builder_budget_minutes` | Advisory Builder budget (PRD §14) -- flags over-budget, can't force a stop. |
+
+## Status
+
+Phases 0-5 of the implementation plan are complete: data layer, all four
+Collector sources, the MCP server, branch/build/resume machinery, and this
+polish pass (schema-version checking, this README).

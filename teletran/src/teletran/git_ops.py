@@ -58,7 +58,10 @@ def commit_base_branch(repo_root: Path, message: str, paths: list[str]) -> None:
     if not existing_paths:
         return
 
-    _run_git(repo_root, ["add", *existing_paths])
+    # -f: poc-results/ is Teletran's own dedicated bookkeeping directory and must
+    # always be trackable, even if the host repo's own .gitignore has a blanket
+    # rule (e.g. a generic "*.log") that would otherwise silently exclude it.
+    _run_git(repo_root, ["add", "-f", *existing_paths])
     nothing_staged = _run_git(repo_root, ["diff", "--cached", "--quiet"], check=False)
     if nothing_staged.returncode == 0:
         return
