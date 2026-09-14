@@ -156,8 +156,10 @@ rewriting `poc-mas.yaml` — comes after its inputs are proven.
   — a bad negative syntax can silently empty a whole source, which the backstop
   can't recover — so only plain single words go into the HN query. arXiv's
   documented `ANDNOT` couldn't be live-verified (the API rate-limited every
-  probe); verify it before Phase 7 merges, and fall back to the backstop alone if
-  it misbehaves. *Demoable:* score a
+  probe), so arXiv sends it but, if a query with exclusions comes back empty,
+  waits arXiv's requested three seconds and fetches once without them, leaving
+  exclusion to the backstop. Correct either way; the extra request only happens
+  when the excluding query returns nothing. *Demoable:* score a
   low-relevance candidate and see it land on the watch list; dismiss one;
   collect with an exclusion and see matching results filtered out.
 - **7b — Repo profile.** `repo_profile.py` and `poc-mas://repo-profile`: tracked
@@ -182,8 +184,11 @@ rewriting `poc-mas.yaml` — comes after its inputs are proven.
   flagged stale in the ranked table and watch list; legacy scores with no
   `brief_version` count as stale; the repo profile reports commits and changed
   paths since the approved brief's `derived_from_commit`. Purely additive
-  visibility, no interface change. *Demoable:* approve v1, score, approve v2,
-  and see the v1 scores flagged.
+  visibility, no interface change. Phase 7 closes with one `schema_version` bump
+  (1 → 2): its new fields are optional, so version-1 files still load unchanged,
+  but a pre-Phase-7 install reading a `watching` or `dismissed` entry now refuses
+  with an "upgrade Teletran" message instead of a validation error. *Demoable:*
+  approve v1, score, approve v2, and see the v1 scores flagged.
 
 ## 4. Testing Strategy
 

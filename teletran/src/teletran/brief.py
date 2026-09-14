@@ -15,7 +15,7 @@ from typing import Literal, Optional
 import yaml
 from pydantic import BaseModel, Field
 
-from .models import CURRENT_SCHEMA_VERSION, ensure_schema_version_supported
+from .models import CURRENT_SCHEMA_VERSION, LedgerEntry, ensure_schema_version_supported
 
 BRIEFS_DIR = Path("poc-results") / "briefs"
 RENDERED_BRIEF = Path("poc-results") / "product-brief.md"
@@ -82,6 +82,15 @@ def latest_approved(repo_root: Path) -> ProductBrief | None:
 def current_draft(repo_root: Path) -> ProductBrief | None:
     briefs = list_briefs(repo_root)
     return briefs[-1] if briefs and briefs[-1].status == "draft" else None
+
+
+def is_stale(entry: LedgerEntry, current_brief_version: int | None) -> bool:
+    """A score is stale when a newer brief has been approved since it was made, or when
+    it predates the Product Brief entirely (PRD §8.1)."""
+    if current_brief_version is None or not entry.score_history:
+        return False
+    scored_against = entry.score_history[-1].brief_version
+    return scored_against is None or scored_against < current_brief_version
 
 
 def save_draft(

@@ -336,10 +336,12 @@ def test_arxiv_query_parenthesises_the_or_group_before_andnot(monkeypatch: pytes
     captured = {}
 
     def fake_get(url, params=None, timeout=None):
-        captured["q"] = params["search_query"]
+        # The empty feed makes arXiv retry without exclusions, so keep the first query.
+        captured.setdefault("q", params["search_query"])
         return _FakeResponse(text=EMPTY_ATOM_FEED)
 
     monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setattr("teletran.collector.sources.arxiv.RETRY_DELAY_SECONDS", 0)
     config = ProductConfig(
         product_name="Widget",
         domain_tags=["computer vision", "object detection"],

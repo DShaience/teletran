@@ -34,6 +34,7 @@ FALLBACK_IGNORED_DIRS = {
 # Teletran's own bookkeeping commits (PRD §13.1) would otherwise dominate recent
 # history in any repo where the Collector runs regularly.
 TELETRAN_COMMIT_PATTERNS = ("^Collector run:", "^Report outcome for ", "^Approve Product Brief v")
+TELETRAN_PATHS = ("poc-mas.yaml", "poc-results", ".teletran")
 
 MANIFEST_NAMES = {
     "pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "environment.yml",
@@ -59,7 +60,12 @@ DOC_KEYWORDS = (
 )
 
 
-def build_repo_profile(repo_root: Path, context_docs: list[str] | None = None) -> dict:
+def build_repo_profile(
+    repo_root: Path,
+    context_docs: list[str] | None = None,
+    brief_version: int | None = None,
+    brief_commit: str | None = None,
+) -> dict:
     uses_git = is_git_repo(repo_root)
     files, listing = _list_files(repo_root, uses_git)
     files = [path for path in files if not _is_teletran_path(path)]
@@ -86,13 +92,7 @@ def build_repo_profile(repo_root: Path, context_docs: list[str] | None = None) -
             if uses_git
             else {"note": "git is unavailable, so there is no history to report"}
         ),
-        "drift_since_brief": {
-            "approved_brief": None,
-            "note": (
-                "Drift is measured from the approved Product Brief's commit; "
-                "no brief has been approved yet."
-            ),
-        },
+        "drift_since_brief": _drift_since_brief(repo_root, uses_git, brief_version, brief_commit),
     }
 
 
@@ -197,6 +197,47 @@ def _recent_activity(repo_root: Path) -> dict:
             {"path": path, "commits": count}
             for path, count in path_counts.most_common(MAX_CHANGED_PATHS)
         ],
+    }
+
+
+def _drift_since_brief(
+    repo_root: Path, uses_git: bool, brief_version: int | None, brief_commit: str | None
+) -> dict:
+    if brief_version is None:
+        return {"approved_brief": None, "note": "No Product Brief has been approved yet."}
+
+    drift = {"approved_brief": brief_version, "derived_from_commit": brief_commit}
+    if not uses_git or not brief_commit:
+        return {
+            **drift,
+            "note": "The approved brief wasn't derived from a git commit, so drift can't be measured.",
+        }
+    # The commit id is read from a file on disk, so check its shape before passing it
+    # to git as an argument.
+    if not re.fullmatch(r"[0-9a-f]{7,40}", brief_commit):
+        return {
+            **drift,
+            "note": "The brief's recorded commit isn't a valid commit id, so drift can't be measured.",
+        }
+    if _git(repo_root, "cat-file", "-t", brief_commit).strip() != "commit":
+        return {
+            **drift,
+            "note": (
+                "The brief's commit isn't in this repo's history (rewritten or shallow), "
+                "so drift can't be measured."
+            ),
+        }
+
+    product_only = ["--", ".", *(f":(exclude){path}" for path in TELETRAN_PATHS)]
+    commits = _git(repo_root, "rev-list", "--count", f"{brief_commit}..HEAD", *product_only).strip()
+    changed = _git(
+        repo_root, "diff", "--name-only", "--relative", f"{brief_commit}..HEAD", *product_only
+    ).splitlines()
+    return {
+        **drift,
+        "commits_since": int(commits or 0),
+        "changed_paths": _capped_paths([path for path in changed if path], MAX_CHANGED_PATHS),
+        "note": "Counts product changes only; Teletran's own bookkeeping commits and files are excluded.",
     }
 
 

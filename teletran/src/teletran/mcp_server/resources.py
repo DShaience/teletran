@@ -11,7 +11,7 @@ from pathlib import Path
 
 from mcp.server import MCPServer
 
-from ..brief import SECTION_TITLES, current_draft, latest_approved, render_markdown
+from ..brief import SECTION_TITLES, current_draft, is_stale, latest_approved, render_markdown
 from ..config import DEFAULT_CONFIG_FILENAME, load_config
 from ..ledger import list_entries, load_entry
 from ..models import LedgerEntry, POCStatus
@@ -89,23 +89,51 @@ def register(server: MCPServer, repo_root: Path) -> None:
 
     @server.resource("poc-mas://ranked-table")
     def get_ranked_table() -> str:
-        entries = [e for e in list_entries(repo_root) if e.status == POCStatus.SCORED]
-        ranked = sorted(entries, key=_latest_weighted_total, reverse=True)
-        return json.dumps([e.model_dump(mode="json") for e in ranked], indent=2)
+        """Scored candidates above the relevance gate, best first. A score made against an
+        older brief keeps its place but is flagged stale, so it can be re-scored (PRD §8.1)."""
+        return _scored_view(POCStatus.SCORED)
 
     @server.resource("poc-mas://watch-list")
     def get_watch_list() -> str:
         """Scored candidates whose relevance fell below the gate (PRD §7, §9): adjacent
         work worth monitoring, not acting on, and kept out of the ranked table."""
-        entries = [e for e in list_entries(repo_root) if e.status == POCStatus.WATCHING]
-        watched = sorted(entries, key=_latest_weighted_total, reverse=True)
-        return json.dumps([e.model_dump(mode="json") for e in watched], indent=2)
+        return _scored_view(POCStatus.WATCHING)
+
+    def _scored_view(status: POCStatus) -> str:
+        approved = latest_approved(repo_root)
+        current = approved.brief_version if approved else None
+        entries = sorted(
+            (e for e in list_entries(repo_root) if e.status == status),
+            key=_latest_weighted_total,
+            reverse=True,
+        )
+        return json.dumps(
+            [
+                {
+                    **e.model_dump(mode="json"),
+                    "stale": is_stale(e, current),
+                    "scored_against_brief": e.score_history[-1].brief_version if e.score_history else None,
+                    "current_brief_version": current,
+                }
+                for e in entries
+            ],
+            indent=2,
+        )
 
     @server.resource("poc-mas://repo-profile")
     def get_repo_profile() -> str:
         """A model-free map of the host repo (PRD §12.7): where to look, never file
         contents. The starting point for drafting the Product Brief."""
-        return json.dumps(build_repo_profile(repo_root, _config().context_docs), indent=2)
+        approved = latest_approved(repo_root)
+        return json.dumps(
+            build_repo_profile(
+                repo_root,
+                _config().context_docs,
+                brief_version=approved.brief_version if approved else None,
+                brief_commit=approved.derived_from_commit if approved else None,
+            ),
+            indent=2,
+        )
 
     @server.resource("poc-mas://product-brief")
     def get_product_brief() -> str:

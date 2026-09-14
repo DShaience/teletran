@@ -11,7 +11,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 
 class SchemaVersionError(Exception):
@@ -26,8 +26,9 @@ def ensure_schema_version_supported(version: int, source: str) -> None:
             f"{version}, this install understands up to {CURRENT_SCHEMA_VERSION}). "
             "Upgrade Teletran before reading it."
         )
-    # No migration path exists yet because schema_version has never been bumped
-    # past 1 -- add one here (keyed on the old version) when it first does.
+    # Version 2 only added optional fields and new statuses, so version-1 files load
+    # unchanged. A change that alters existing fields would need a migration here, keyed
+    # on the old version.
 
 
 class POCStatus(str, Enum):

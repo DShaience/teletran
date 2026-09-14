@@ -13,7 +13,7 @@ from mcp.server import MCPServer
 from .. import brief, git_ops
 from ..collector.run import run_collection_cycle
 from ..config import DEFAULT_CONFIG_FILENAME, apply_brief_fields, load_config
-from ..ledger import load_entry, save_entry
+from ..ledger import list_entries, load_entry, save_entry
 from ..models import POCStatus, ScoreBreakdown, ScoreHistoryEntry, SelfCheck
 from ..rubric import SCORE_MAX, SCORE_MIN, out_of_range, passes_relevance_gate, weighted_total
 from ..state import record_checkpoint
@@ -141,9 +141,21 @@ def register(server: MCPServer, repo_root: Path) -> None:
             for field, values in diff.items()
             if values["before"] != values["after"]
         )
+        stale = [
+            entry.id
+            for entry in list_entries(repo_root)
+            if entry.status in (POCStatus.SCORED, POCStatus.WATCHING)
+            and brief.is_stale(entry, approved_brief.brief_version)
+        ]
+        restale = (
+            f" {len(stale)} existing score(s) predate this brief and are now flagged stale; "
+            f"re-score them against v{approved_brief.brief_version}."
+            if stale
+            else ""
+        )
         return (
             f"approved Product Brief v{approved_brief.brief_version}. poc-mas.yaml changes: "
-            f"{changes or 'none'}. Scoring is unlocked. ({commit_status})"
+            f"{changes or 'none'}. Scoring is unlocked.{restale} ({commit_status})"
         )
 
     @server.tool()

@@ -107,7 +107,11 @@ you about anything the repo doesn't make clear (`brief.interview`: `adaptive`,
 `always` or `off`), and submits a draft with `submit_product_brief`. Review it via
 `poc-mas://product-brief`, and tell the agent to approve it once you agree.
 Approval writes the brief's search terms and exclusions into `poc-mas.yaml`
-(keeping your comments) and commits the brief and that change together.
+(keeping your comments) and commits the brief and that change together. If you
+later approve a revised brief, scores made against the earlier one are flagged
+`stale` in the ranked table and watch list, and `poc-mas://repo-profile` reports
+how much the product has changed since the approved brief, so you can tell when a
+refresh is worth it.
 
 **Registering it with Claude Code**, from inside the repo Teletran is
 watching:
