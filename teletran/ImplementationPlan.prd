@@ -249,6 +249,16 @@ Carried from the first live trial's findings; not part of the Product Brief work
   mode may block `pip install` / `teletran init`; document the reconnect cycle
   for picking up a local build.
 - Collector: drop or deprioritise candidates with empty descriptions.
+- **Commit triage decisions** (found while smoke-testing Phase 7, not in the
+  trial). `submit_score`, `dismiss`, `greenlight` and `reject` write ledger files
+  but aren't commit points (PRD §13.1). Nothing is lost, since the files are on
+  disk and the next Collector run commits them. But without a scheduled
+  Collector, decisions can sit uncommitted until someone switches branches or
+  cleans the tree. Proposed: a `commit_ledger` tool the agent calls once at the
+  end of a triage pass (one commit per session, not per action), plus an
+  uncommitted-changes count in `poc-mas://ranked-table`. Committing on every
+  action is ruled out: noisy history, and it would trip the base-branch guard
+  whenever triage runs from a feature branch. Revisit after the next trial.
 - PRD §20 items: symbol outlines (`teletran[structure]`), companion MCP server
   docs, bioRxiv as a source.
 - **Choose a license before the repo ever goes public.** Deliberately unlicensed

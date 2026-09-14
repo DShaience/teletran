@@ -286,8 +286,12 @@ small:
 - `known_constraints` — latency budget, hardware targets, compliance, cost ceiling
 - `known_gaps` — explicit backlog/pain points; feeds the repo-issues source and
   relevance scoring directly
-- `exclusions` — explicitly out-of-bounds areas; also applied as negative terms
-  in the Collector's queries
+- `exclusions` — explicitly out-of-bounds areas. The Collector drops any
+  candidate whose title or summary matches one (whole words, case-insensitive);
+  that filter is the guarantee. Exclusions also go into a source's query as
+  negative terms where that source's syntax reliably supports it, which only
+  saves result slots. Per-source query behaviour is an implementation detail
+  (see the implementation plan), not part of this contract.
 - **`domain_tags`, `known_constraints`, `known_gaps` and `exclusions` are
   normally written by approving a Product Brief** (§8.1), which proposes them.
   They can still be hand-edited, but in practice nobody fills them in by hand:
