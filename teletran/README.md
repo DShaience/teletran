@@ -156,6 +156,8 @@ rest.
 
 ## Status
 
-Phases 0-5 of the implementation plan are complete: data layer, all four
-Collector sources, the MCP server, branch/build/resume machinery, and this
-polish pass (schema-version checking, this README).
+Phases 0-7 of the implementation plan are complete: data layer, all four
+Collector sources, the MCP server, branch/build/resume machinery, a polish pass
+(schema-version checking, this README), fixes from the first live trial, and
+the Product Brief (repo profile, approval gate, relevance gate, grounded
+scores, staleness and drift).

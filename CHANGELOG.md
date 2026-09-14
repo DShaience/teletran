@@ -5,6 +5,45 @@ that introduced it, referenced in parentheses). Focused on the big blocks —
 design docs and phase completions — not every individual commit. Newest
 first.
 
+## 2026-09-14
+
+- **Phase 7 — the Product Brief.** Scores are now grounded in an understanding
+  of the product that a human has approved. Before, each scoring session
+  inferred what the product was, and nobody reviewed that inference.
+  - *Repo profile.* `poc-mas://repo-profile` gives the agent a map of the repo
+    without calling a model: tracked files, languages, manifests, docs and
+    recent activity. It never includes file contents, and it leaves out
+    Teletran's own bookkeeping.
+  - *Brief and gate.* The agent drafts a structured Product Brief
+    (`submit_product_brief`), asking the human about anything the repo leaves
+    unclear. `submit_score` refuses until the human approves the brief.
+    Approval writes the brief's `domain_tags`, `exclusions`, `known_gaps` and
+    `known_constraints` into `poc-mas.yaml`, keeping its comments, and commits
+    the brief and the config change together. This adds `ruamel.yaml` as a
+    dependency.
+  - *Grounded scores.* Every score now requires `product_fit`,
+    `impact_for_product` and `references`, and records which brief version it
+    was made against. Scoring can no longer overwrite a greenlit or rejected
+    entry.
+  - *Relevance gate and triage.* A candidate scored below
+    `relevance_threshold` (default 3) goes to `poc-mas://watch-list` instead of
+    the ranked table, so high feasibility can no longer carry an irrelevant
+    candidate up the table. `dismiss(id, reason)` records candidates set aside
+    without scoring.
+  - *Exclusions.* The Collector now uses `exclusions`, both in each source's
+    query and as a filter on the results. We checked each source's query
+    syntax against its live API:
+    - GitHub's `NOT` works.
+    - HN silently returns nothing for quoted negative phrases, so only single
+      words are sent.
+    - arXiv's `ANDNOT` couldn't be checked because the API kept rate-limiting
+      us. If a query with exclusions returns nothing, it retries once without
+      them.
+  - *Staleness and drift.* Scores made against an earlier brief are flagged
+    stale. The repo profile reports product commits since the approved brief,
+    which shows when the brief needs a refresh.
+  - `schema_version` is now 2. Version-1 files still load (`a490223`).
+
 ## 2026-09-13
 
 - **Product Brief design and Phase 7 plan.** The first live trial's
