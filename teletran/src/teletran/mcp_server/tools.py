@@ -10,12 +10,12 @@ from typing import Optional
 
 from mcp.server import MCPServer
 
-from .. import git_ops
+from .. import brief, git_ops
 from ..collector.run import run_collection_cycle
-from ..config import DEFAULT_CONFIG_FILENAME, load_config
-from ..ledger import load_entry, save_entry
+from ..config import DEFAULT_CONFIG_FILENAME, apply_brief_fields, load_config
+from ..ledger import list_entries, load_entry, save_entry
 from ..models import POCStatus, ScoreBreakdown, ScoreHistoryEntry, SelfCheck
-from ..rubric import SCORE_MAX, SCORE_MIN, out_of_range, weighted_total
+from ..rubric import SCORE_MAX, SCORE_MIN, out_of_range, passes_relevance_gate, weighted_total
 from ..state import record_checkpoint
 from ..util import is_valid_entry_id, slugify
 
@@ -24,6 +24,15 @@ TERMINAL_OUTCOME_STATUSES = {
     POCStatus.COMPLETED_FAIL,
     POCStatus.INCONCLUSIVE,
     POCStatus.KILLED_EARLY,
+}
+
+# Scoring happens before the human gate, never after it: re-scoring a greenlit,
+# rejected or finished POC would silently rewrite a human decision.
+SCOREABLE_STATUSES = {
+    POCStatus.PENDING,
+    POCStatus.DISMISSED,
+    POCStatus.SCORED,
+    POCStatus.WATCHING,
 }
 
 
@@ -42,25 +51,177 @@ def register(server: MCPServer, repo_root: Path) -> None:
         return entry, None
 
     @server.tool()
+    def submit_product_brief(
+        what_it_does: str,
+        current_approach: str,
+        direction: str,
+        limitations: str,
+        constraints: str,
+        sources: list[str],
+        domain_tags: list[str],
+        exclusions: Optional[list[str]] = None,
+        known_gaps: Optional[list[str]] = None,
+        known_constraints: Optional[list[str]] = None,
+        interview_notes: str = "",
+    ) -> str:
+        """Draft the Product Brief: your explicit understanding of THIS product, which
+        every score is grounded in once a human approves it (PRD §8.1).
+
+        Start from poc-mas://repo-profile, read what it points at (README, docs, plans,
+        changelogs, issues), and -- per poc-mas://product-brief's interview_mode -- ask
+        the human about what the repo can't tell you, recording their answers in
+        interview_notes. sources lists what you built the brief from. domain_tags,
+        exclusions, known_gaps and known_constraints are proposed config: on approval
+        they replace those fields in poc-mas.yaml and drive what the Collector searches
+        for, so make domain_tags specific to this product rather than its broad field.
+
+        Submitting again before approval revises the same draft. A draft never unlocks
+        scoring on its own.
+        """
+        try:
+            draft = brief.save_draft(
+                repo_root,
+                what_it_does=what_it_does,
+                current_approach=current_approach,
+                direction=direction,
+                limitations=limitations,
+                constraints=constraints,
+                interview_notes=interview_notes,
+                sources=sources,
+                proposed_config=brief.ProposedConfig(
+                    domain_tags=domain_tags,
+                    exclusions=exclusions or [],
+                    known_gaps=known_gaps or [],
+                    known_constraints=known_constraints or [],
+                ),
+            )
+        except brief.BriefValidationError as exc:
+            return "error: the brief is incomplete: " + "; ".join(exc.problems)
+        return (
+            f"drafted Product Brief v{draft.brief_version}. Show the human the draft "
+            "(poc-mas://product-brief has it rendered for review), and call "
+            "approve_product_brief only once they explicitly approve it."
+        )
+
+    @server.tool()
+    def approve_product_brief(notes: str = "") -> str:
+        """Record the human's approval of the draft Product Brief. Call this only on the
+        human's explicit instruction after they've reviewed the draft -- the same rule
+        as greenlight.
+
+        Approval unlocks scoring, replaces domain_tags, exclusions, known_gaps and
+        known_constraints in poc-mas.yaml (in place, keeping comments), and commits the
+        brief together with that config change on the base branch (PRD §13.1).
+        """
+        draft = brief.current_draft(repo_root)
+        if draft is None:
+            return "error: there is no draft Product Brief to approve -- submit one first"
+        try:
+            import ruamel.yaml  # noqa: F401 -- checked before anything is written
+        except ModuleNotFoundError:
+            return (
+                "error: approving needs the ruamel.yaml package, which this install is "
+                "missing -- reinstall Teletran (pip install -e <teletran checkout>) and "
+                "reconnect the MCP server"
+            )
+
+        config_path = repo_root / DEFAULT_CONFIG_FILENAME
+        derived_from = git_ops.head_commit(repo_root)
+        diff = apply_brief_fields(config_path, draft.proposed_config.model_dump())
+        approved_brief = brief.approve(repo_root, notes=notes, derived_from_commit=derived_from)
+        config = load_config(config_path)
+        commit_status = git_ops.commit_base_branch(
+            repo_root,
+            f"Approve Product Brief v{approved_brief.brief_version}",
+            [brief.BRIEFS_DIR.as_posix(), brief.RENDERED_BRIEF.as_posix(), DEFAULT_CONFIG_FILENAME],
+            config.base_branch,
+        )
+        changes = "; ".join(
+            f"{field}: {values['before']} -> {values['after']}"
+            for field, values in diff.items()
+            if values["before"] != values["after"]
+        )
+        stale = [
+            entry.id
+            for entry in list_entries(repo_root)
+            if entry.status in (POCStatus.SCORED, POCStatus.WATCHING)
+            and brief.is_stale(entry, approved_brief.brief_version)
+        ]
+        restale = (
+            f" {len(stale)} existing score(s) predate this brief and are now flagged stale; "
+            f"re-score them against v{approved_brief.brief_version}."
+            if stale
+            else ""
+        )
+        return (
+            f"approved Product Brief v{approved_brief.brief_version}. poc-mas.yaml changes: "
+            f"{changes or 'none'}. Scoring is unlocked.{restale} ({commit_status})"
+        )
+
+    @server.tool()
     def submit_score(
         candidate_id: str,
         relevance: float,
         impact: float,
         feasibility: float,
         time_to_signal: float,
-        rationale: str,
+        product_fit: str,
+        impact_for_product: str,
+        references: list[str],
     ) -> str:
-        """Record the driving agent's rubric score for a pending candidate.
+        """Record the driving agent's rubric score for a candidate that hasn't reached
+        the human gate yet (pending, dismissed, scored, or watching).
+
+        Scores must be grounded in the approved Product Brief (poc-mas://product-brief):
+        product_fit names which goal, gap or constraint of THIS product the candidate
+        addresses; impact_for_product says what concretely changes for this product if
+        it works; references lists the evidence the score rests on. Scoring is refused
+        until a brief has been approved.
 
         Score every dimension from 1 to 5, where HIGHER IS BETTER on all four --
         including feasibility (5 = most tractable) and time_to_signal (5 = fastest).
         Out-of-range scores are rejected: the ranked table sorts on the weighted
         total, so a session using its own scale would make its entries incomparable
         to the rest of the ledger. See poc-mas://rubric.
+
+        Relevance is a gate, not just a term in the sum: below the configured
+        relevance_threshold the candidate goes to the watch list
+        (poc-mas://watch-list) instead of the ranked table.
         """
         entry, error = _load(candidate_id)
         if error:
             return error
+
+        approved_brief = brief.latest_approved(repo_root)
+        if approved_brief is None:
+            return (
+                "error: there is no approved Product Brief yet, and every score must be "
+                "grounded in one (PRD §8.1). Draft it with submit_product_brief, starting "
+                "from poc-mas://repo-profile, and have the human approve it with "
+                "approve_product_brief."
+            )
+
+        if entry.status not in SCOREABLE_STATUSES:
+            return (
+                f"error: {candidate_id!r} is {entry.status.value}; scores can only be "
+                "submitted before the human gate (pending, dismissed, scored, watching)"
+            )
+
+        cited = [reference.strip() for reference in references if reference.strip()]
+        missing = [
+            name
+            for name, present in (
+                ("product_fit", product_fit.strip()),
+                ("impact_for_product", impact_for_product.strip()),
+                ("references", cited),
+            )
+            if not present
+        ]
+        if missing:
+            return (
+                f"error: {', '.join(missing)} must be filled in -- a score has to say how "
+                "it is grounded in this product's approved brief, not just give numbers"
+            )
 
         scores = {
             "relevance": relevance,
@@ -75,19 +236,38 @@ def register(server: MCPServer, repo_root: Path) -> None:
                 f"(higher is better on every dimension); out of range: {invalid}"
             )
 
-        weights = load_config(repo_root / DEFAULT_CONFIG_FILENAME).rubric_weights
+        config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
+        weights = config.rubric_weights
         total = weighted_total(scores, weights)
         score = ScoreBreakdown(
             **scores,
             weighted_total=total,
-            rationale=rationale,
+            product_fit=product_fit.strip(),
+            impact_for_product=impact_for_product.strip(),
+            references=cited,
         )
         entry.score_history.append(
-            ScoreHistoryEntry(date=datetime.now(timezone.utc), weights_used=dict(weights), score=score)
+            ScoreHistoryEntry(
+                date=datetime.now(timezone.utc),
+                weights_used=dict(weights),
+                brief_version=approved_brief.brief_version,
+                score=score,
+            )
         )
-        entry.status = POCStatus.SCORED
+        if passes_relevance_gate(relevance, config.relevance_threshold):
+            entry.status = POCStatus.SCORED
+            placement = "ranked table"
+        else:
+            entry.status = POCStatus.WATCHING
+            placement = (
+                f"watch list (relevance {relevance:g} is below the threshold of "
+                f"{config.relevance_threshold:g})"
+            )
         save_entry(repo_root, entry)
-        return f"scored {candidate_id}: weighted_total={total:.2f}"
+        return (
+            f"scored {candidate_id} against brief v{approved_brief.brief_version}: "
+            f"weighted_total={total:.2f} -> {placement}"
+        )
 
     @server.tool()
     def greenlight(candidate_id: str, notes: str = "") -> str:
@@ -128,6 +308,31 @@ def register(server: MCPServer, repo_root: Path) -> None:
         entry.decision_reason = reason
         save_entry(repo_root, entry)
         return f"rejected {candidate_id}: {reason}"
+
+    @server.tool()
+    def dismiss(candidate_id: str, reason: str) -> str:
+        """Record that you looked at a pending candidate and judged it not worth
+        scoring -- e.g. no usable description, not a tool, clearly off-domain.
+
+        Distinct from reject, which is a human decision on a scored candidate.
+        Without it, "reviewed and waved off" and "never looked at" are
+        indistinguishable in the ledger (PRD §7). A reason is required.
+        """
+        entry, error = _load(candidate_id)
+        if error:
+            return error
+        if entry.status != POCStatus.PENDING:
+            return (
+                f"error: only pending candidates can be dismissed; "
+                f"{candidate_id!r} is {entry.status.value}"
+            )
+        if not reason.strip():
+            return "error: a reason is required when dismissing a candidate"
+
+        entry.status = POCStatus.DISMISSED
+        entry.decision_reason = reason.strip()
+        save_entry(repo_root, entry)
+        return f"dismissed {candidate_id}: {reason.strip()}"
 
     @server.tool()
     def start_build_checkpoint(
@@ -233,5 +438,6 @@ def register(server: MCPServer, repo_root: Path) -> None:
         result = run_collection_cycle(repo_root, config)
         return (
             f"fetched={result.fetched} new={result.new} "
-            f"duplicates={result.duplicates} errors={len(result.errors)}"
+            f"duplicates={result.duplicates} skipped={result.skipped} "
+            f"excluded={result.excluded} errors={len(result.errors)}"
         )

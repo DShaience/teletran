@@ -17,6 +17,8 @@ from teletran.models import Candidate, LedgerEntry, POCStatus
 from teletran.state import run_state_path
 from teletran.util import InvalidEntryIdError, is_valid_entry_id
 
+from brief_helpers import approve_minimal_brief
+
 
 def _init_repo(tmp_path: Path, **overrides) -> Path:
     save_config(ProductConfig(product_name="Widget", **overrides), tmp_path / DEFAULT_CONFIG_FILENAME)
@@ -66,6 +68,13 @@ async def _read_resource(server, uri: str) -> str:
     return list(await server.read_resource(uri))[0].content
 
 
+GROUNDING = {
+    "product_fit": "Addresses the pipeline's slow inputs.",
+    "impact_for_product": "Halves processing time.",
+    "references": ["https://example.com"],
+}
+
+
 # --- the Collector's raw signal must survive into the ledger ------------------
 
 
@@ -97,6 +106,7 @@ def test_rubric_resource_declares_the_scale_and_direction(tmp_path: Path) -> Non
 @pytest.mark.parametrize("bad_value", [0, 10, -1, 5.5])
 def test_submit_score_rejects_out_of_range_scores(tmp_path: Path, bad_value: float) -> None:
     repo_root = _init_repo(tmp_path)
+    approve_minimal_brief(repo_root)
     save_entry(repo_root, _entry("c1", "Candidate"))
     server = build_server(repo_root)
 
@@ -110,17 +120,18 @@ def test_submit_score_rejects_out_of_range_scores(tmp_path: Path, bad_value: flo
                 "impact": 3,
                 "feasibility": 3,
                 "time_to_signal": 3,
-                "rationale": "n/a",
+                **GROUNDING,
             },
         )
     )
 
-    assert "error" in result
+    assert "between 1 and 5" in result
     assert load_entry(repo_root, "c1").status == POCStatus.PENDING  # unchanged
 
 
 def test_submit_score_accepts_in_range_scores(tmp_path: Path) -> None:
     repo_root = _init_repo(tmp_path)
+    approve_minimal_brief(repo_root)
     save_entry(repo_root, _entry("c1", "Candidate"))
     server = build_server(repo_root)
 
@@ -134,13 +145,14 @@ def test_submit_score_accepts_in_range_scores(tmp_path: Path) -> None:
                 "impact": 5,
                 "feasibility": 3,
                 "time_to_signal": 2.5,
-                "rationale": "fine",
+                **GROUNDING,
             },
         )
     )
 
     assert "error" not in result
-    assert load_entry(repo_root, "c1").status == POCStatus.SCORED
+    # relevance 1 is in range, but below the default relevance gate
+    assert load_entry(repo_root, "c1").status == POCStatus.WATCHING
 
 
 # --- entry id validation ------------------------------------------------------

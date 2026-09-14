@@ -205,8 +205,8 @@ explicit and verified before any score built on it is trusted.
    `known_gaps` and `known_constraints` into `poc-mas.yaml` — editing only
    those four fields in place, so hand-written comments and ordering elsewhere
    in the file survive — and returns a before/after diff so nothing in the
-   config changes silently; and records the
-   commit the brief was derived from.
+   config changes silently; records the commit the brief was derived from; and
+   commits the brief together with that config change (§13.1).
 
 **Revisions are on demand, never automatic.** To make "is it time?" answerable,
 `poc-mas://repo-profile` reports drift since the approved brief's commit
@@ -449,7 +449,10 @@ Teletran writes files to disk immediately on every tool call. It does **not**
 git-commit on every write — that would spam history and widen the window for
 write races between the Collector and a driving-agent session. Instead, Teletran
 commits its own bookkeeping (ledger, reports) at defined checkpoints only: after
-`report_outcome`, and after each Collector run. The Builder's own commits on the
+`report_outcome`, after each Collector run, and after `approve_product_brief` —
+which commits the approved brief together with the `poc-mas.yaml` change it
+produced, so history never holds an approved brief whose config change was left
+uncommitted. The Builder's own commits on the
 `poc/<id>` branch are unaffected by this — those happen per-step as the driving
 agent works, using its own native git tooling, and are the real anchor for
 resume (see §15).
@@ -548,7 +551,9 @@ rather than implying otherwise.
 ### Tools (writes — Teletran records decisions the driving agent already made)
 
 - `submit_product_brief(what_it_does, current_approach, direction,
-  limitations, constraints, interview_notes, sources, proposed_config)` —
+  limitations, constraints, sources, domain_tags, exclusions?, known_gaps?,
+  known_constraints?, interview_notes?)` — the proposed config's four fields are
+  passed as top-level arguments —
   submits a draft Product Brief as structured fields; Teletran checks every
   required section is present, stores it as the next version, and renders the
   markdown (§12.6). Never unlocks scoring on its own
@@ -556,7 +561,8 @@ rather than implying otherwise.
   instruction: increments the version, unlocks scoring, writes the proposed
   fields into `poc-mas.yaml` in place (preserving comments), returns the
   before/after diff, and marks scores
-  made against earlier versions stale (§8.1)
+  made against earlier versions stale (§8.1); commits the brief and the config
+  change together (§13.1)
 - `dismiss(id, reason)` — "looked at it, not worth scoring": moves a pending
   candidate to `dismissed` (§7)
 - `submit_score(candidate_id, relevance, impact, feasibility, time_to_signal,

@@ -11,7 +11,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 
 class SchemaVersionError(Exception):
@@ -26,15 +26,18 @@ def ensure_schema_version_supported(version: int, source: str) -> None:
             f"{version}, this install understands up to {CURRENT_SCHEMA_VERSION}). "
             "Upgrade Teletran before reading it."
         )
-    # No migration path exists yet because schema_version has never been bumped
-    # past 1 -- add one here (keyed on the old version) when it first does.
+    # Version 2 only added optional fields and new statuses, so version-1 files load
+    # unchanged. A change that alters existing fields would need a migration here, keyed
+    # on the old version.
 
 
 class POCStatus(str, Enum):
     """Lifecycle states from MultiPOCAgent.prd §7."""
 
     PENDING = "pending"
+    DISMISSED = "dismissed"
     SCORED = "scored"
+    WATCHING = "watching"
     REJECTED = "rejected"
     GREENLIT = "greenlit"
     IN_PROGRESS = "in-progress"
@@ -64,7 +67,12 @@ class ScoreBreakdown(BaseModel):
     feasibility: float
     time_to_signal: float
     weighted_total: float
-    rationale: str
+    product_fit: Optional[str] = None
+    impact_for_product: Optional[str] = None
+    references: list[str] = Field(default_factory=list)
+    rationale: Optional[str] = None
+    """Free-text rationale from before scores were grounded in the Product Brief;
+    kept so older ledger entries still load."""
 
 
 class ScoreHistoryEntry(BaseModel):
@@ -72,6 +80,9 @@ class ScoreHistoryEntry(BaseModel):
 
     date: datetime
     weights_used: dict[str, float]
+    brief_version: Optional[int] = None
+    """The approved brief this score was grounded in. None for scores that predate the
+    Product Brief, which count as stale (PRD §8.1)."""
     score: ScoreBreakdown
 
 

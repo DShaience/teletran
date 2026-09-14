@@ -70,7 +70,7 @@ def collect(
     typer.echo(
         f"Collected: fetched={result.fetched} new={result.new} "
         f"duplicates={result.duplicates} skipped={result.skipped} "
-        f"errors={len(result.errors)}"
+        f"excluded={result.excluded} errors={len(result.errors)}"
     )
     for error in result.errors:
         typer.echo(f"  ! {error}")

@@ -7,6 +7,7 @@ unlike arbitrary blog scraping it's a stable, documented, no-auth API.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 
 import httpx
@@ -17,6 +18,7 @@ from ...models import Candidate
 HN_SEARCH_URL = "https://hn.algolia.com/api/v1/search_by_date"
 MAX_DOMAIN_TAGS_PER_QUERY = 3
 MAX_RESULTS = 15
+MAX_EXCLUSIONS_PER_QUERY = 5
 
 
 class HackerNewsSource:
@@ -27,6 +29,14 @@ class HackerNewsSource:
             return []
 
         query = " ".join(config.domain_tags[:MAX_DOMAIN_TAGS_PER_QUERY])
+        # Only plain single words go into the query, as -word. Algolia's HN search
+        # returns no results at all for a quoted negative phrase (-"like this"), and
+        # splitting a phrase into separate -words would over-exclude; phrases,
+        # hyphenated terms and symbols are left to the Collector's post-fetch filter.
+        plain_words = [
+            term.strip() for term in config.exclusions if re.fullmatch(r"\w+", term.strip())
+        ]
+        query += "".join(f" -{word}" for word in plain_words[:MAX_EXCLUSIONS_PER_QUERY])
         params = {"query": query, "tags": "story", "hitsPerPage": MAX_RESULTS}
 
         response = httpx.get(HN_SEARCH_URL, params=params, timeout=15.0)
