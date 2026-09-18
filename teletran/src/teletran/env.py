@@ -23,7 +23,9 @@ ENV_EXAMPLE_TEMPLATE = """# Teletran secrets for this repo. Copy to .env and fil
 # repo needs a token with the full 'repo' scope; 'public_repo' is not enough.
 GITHUB_TOKEN=
 
-# OpenAlex: free, but required since February 2026. Register at https://openalex.org
+# OpenAlex: free, but required by OpenAlex since February 2026. No source reads it
+# yet -- the OpenAlex source is next up, and setting it early is harmless.
+# Register at https://openalex.org
 OPENALEX_API_KEY=
 
 # Not a secret, and optional. A contact address puts you in the "polite pool" of

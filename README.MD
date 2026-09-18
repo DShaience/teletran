@@ -39,8 +39,11 @@ structure and memory; your own agent supplies the intelligence.
 
 ## Status
 
-Pre-code — currently in the design phase. The full design lives in two
-documents in [`teletran/`](teletran/):
+Working software, not yet published to PyPI. Phases 0-8a of the implementation
+plan are complete: the Collector, the MCP server, the build/resume machinery,
+the Product Brief and its scoring gate, and source hardening. Install it from a
+local checkout — see [`teletran/README.md`](teletran/README.md) for the
+quickstart. The full design lives in two documents in [`teletran/`](teletran/):
 
 - [`MultiPOCAgent.prd`](teletran/MultiPOCAgent.prd) — the requirements &
   architecture PRD

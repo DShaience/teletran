@@ -189,6 +189,20 @@ rewriting `poc-mas.yaml` — comes after its inputs are proven.
   but a pre-Phase-7 install reading a `watching` or `dismissed` entry now refuses
   with an "upgrade Teletran" message instead of a validation error. *Demoable:*
   approve v1, score, approve v2, and see the v1 scores flagged.
+- **8a — Source hardening** *(carried from the Phase 7 trial, not new scope)*.
+  GitHub's limit of five `AND`/`OR`/`NOT` operators is one budget shared by tag
+  `OR`s and exclusion `NOT`s; capping the two lists independently meant a normal
+  brief (3 tags, 4+ exclusions) sent seven and 422'd, so the source returned
+  nothing precisely when the brief was specific enough to be useful. Tags claim
+  operators first and exclusions take the remainder, since the post-fetch filter
+  drops excluded terms regardless — a query negative only saves result slots. The
+  `-"phrase"` form is ruled out as a cheaper negative: GitHub answers 200 and
+  matches nothing, failing silently. Also adds the documented 256-character text
+  budget, a warning channel for a source that degrades without failing (first
+  user: GitHub's `incomplete_results`), and `.env` loading, with `init` writing
+  the `.gitignore` rule and a `.env.example` (PRD §18). *Demoable:* collect with
+  three domain tags and five exclusions — the shape that returned three errors
+  and zero candidates in the trial.
 
 ## 4. Testing Strategy
 
@@ -259,6 +273,33 @@ Carried from the first live trial's findings; not part of the Product Brief work
   uncommitted-changes count in `poc-mas://ranked-table`. Committing on every
   action is ruled out: noisy history, and it would trip the base-branch guard
   whenever triage runs from a feature branch. Revisit after the next trial.
+- **Sourcing (the next phase, researched and agreed, not yet built).** Three
+  trials in a row lost time to a source's undocumented query behaviour, and the
+  trial's own conclusion was that its candidates were generically on-topic but
+  never domain-specific. Both point the same way: the fetching is commodity work
+  and the venues were wrong. Agreed direction:
+  - `propose_candidates`, an MCP tool that lets the driving agent submit what it
+    found with whatever search tools it already has, recording provenance (tool,
+    query, raw fields) and verified mechanically by Teletran. It complements the
+    Collector's unattended baseline rather than replacing it — agents narrow
+    toward their starting point, so the baseline must not be agent-generated.
+  - New model-free sources: OpenAlex (embedding search, keyed and free),
+    Europe PMC (no key, covers PubMed and the bio preprint servers), Semantic
+    Scholar (unauthenticated with backoff — they no longer issue keys to
+    third-party apps), and arXiv via its daily category feeds instead of the
+    query API. Each stores its own relevance signal, which also gives the ledger
+    a Collector-side number separate from the agent's inferred score.
+  - The Product Brief proposes which *sources* to use and which arXiv categories
+    to watch, approved at the same gate as the tags. A disabled source stays
+    visible with its reason, so a blind spot can't form silently.
+  - Every run reports a table of sources used *and* supported sources that
+    aren't configured, with the reason — visibility, and discoverability of what
+    else is available.
+  - Third-party search backends (e.g. an MCP server or CLI that already wraps 20+
+    paper sources) stay an optional, flagged source, never a hard dependency.
+    Paid vendors (Exa, Parallel, Valyu) are opt-in only and documented as such:
+    they cost money, send the brief's terms to a third party, and put a model in
+    the loop on their side.
 - PRD §20 items: symbol outlines (`teletran[structure]`), companion MCP server
   docs, bioRxiv as a source.
 - **Choose a license before the repo ever goes public.** Deliberately unlicensed
