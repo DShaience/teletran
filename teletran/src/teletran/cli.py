@@ -93,6 +93,12 @@ def collect(
     for warning in result.warnings:
         typer.echo(f"  ~ {warning}")
 
+    if result.source_status:
+        typer.echo("")
+        typer.echo("Sources:")
+        for status in result.source_status:
+            typer.echo(status.line())
+
 
 def main() -> None:
     app()

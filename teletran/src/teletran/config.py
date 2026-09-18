@@ -35,6 +35,11 @@ class SourceConfig(BaseModel):
     has no 25-star repos, so the default starves exactly the products Teletran is for."""
     recency_days: Optional[int] = None
     """How far back a source looks for new work."""
+    max_results: Optional[int] = None
+    """Cap on candidates per run. The first run against a fresh ledger backfills a whole
+    window and can return a hundred candidates across all sources; later runs only see
+    the delta, because dedup drops what's already there. Lower this if triage is the
+    bottleneck."""
 
 
 class BriefConfig(BaseModel):
