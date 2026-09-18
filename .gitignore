@@ -216,3 +216,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Teletran: working documents that must never be committed. TRIAL_FINDINGS.md and
+# HANDOVER.md name a private research repo; the rest are scratch for the live trial.
+/HANDOVER.md
+/TRIAL_FINDINGS.md
+/TRIAL_RESPONSE.md
+/SOURCING_RESEARCH.md
+/resources/
