@@ -76,26 +76,40 @@ searches for) and, if you want the `repo_issues` source, a
 
 ## Credentials
 
-`poc-mas.yaml` never holds a secret -- only the *name* of an environment
-variable to read one from (`sources.github.token_env: GITHUB_TOKEN`). Put the
-values in a `.env` file next to `poc-mas.yaml` and Teletran loads them on every
-`collect` and `serve`:
+**Teletran needs no API keys at all.** Every source works unauthenticated, and
+the reasoning half runs on the agent subscription you already pay for. A
+credential only ever buys headroom, or access to something private:
+
+| Source | Without a key | With one |
+|---|---|---|
+| GitHub repos | Works — 10 searches/min | 30 searches/min |
+| arXiv | Works | No key exists |
+| Hacker News | Works | No key exists |
+| Your repo's issues | Works for a **public** repo | Required for a **private** one |
+
+When you do use one, `poc-mas.yaml` holds only the *name* of the environment
+variable to read it from (`sources.github.token_env: GITHUB_TOKEN`), never the
+value. Put the values in a `.env` file next to `poc-mas.yaml`; Teletran loads it
+on every `collect` and `serve`:
 
 ```
 GITHUB_TOKEN=...              # raises search from 10 to 30 requests/min
-TELETRAN_CONTACT_EMAIL=...    # optional, not a secret -- see below
+TELETRAN_CONTACT_EMAIL=...    # optional, and not a secret -- see below
 ```
 
 A variable already set in the real environment wins over the file, so a one-off
 export or a CI secret beats a stale checked-out `.env`. Teletran only ever
 prints the *names* it loaded, never the values.
 
-Everything works without any credentials; a token only buys rate limit. Two
-things worth knowing: reading issues from a **private** repo needs a token with
-the full `repo` scope (`public_repo` is not enough, and GitHub answers 404
-rather than 403 when it can't see the repo), and a contact address puts you in
-the "polite pool" of several scholarly APIs -- higher limits and a warning email
-before any block, at the cost of that address appearing in their logs.
+Two details that cost people time:
+
+- A **private** repo's issues need a token with the full `repo` scope.
+  `public_repo` is not enough, and GitHub answers 404 rather than 403 for a repo
+  it can't see — so the failure looks like a missing repo, not a permissions
+  problem.
+- `TELETRAN_CONTACT_EMAIL` isn't a secret. Several scholarly APIs put requests
+  carrying a contact address in a "polite pool": higher limits, and a warning
+  email before any block. The cost is that the address appears in their logs.
 
 ## Run the Collector
 

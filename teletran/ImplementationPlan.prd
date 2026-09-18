@@ -300,6 +300,27 @@ Carried from the first live trial's findings; not part of the Product Brief work
     Paid vendors (Exa, Parallel, Valyu) are opt-in only and documented as such:
     they cost money, send the brief's terms to a third party, and put a model in
     the loop on their side.
+- **Per-user credential configuration (`teletran configure`).** Two kinds of
+  configuration are currently conflated. *What to watch* — `domain_tags`,
+  exclusions, the brief, the base branch — is per repo, belongs in
+  `poc-mas.yaml`, and should be committed so a team shares it. *How to reach the
+  APIs* is per person and per machine, and shouldn't be near the repo at all.
+  Today both sit side by side, so one person watching three repos from one
+  install copies the same token three times, rotates it in three places, and
+  keeps three secret files that only a `.gitignore` rule stands between and
+  disclosure. Proposed: a precedence chain of real environment variable (wins
+  always, so CI and one-off overrides keep working) → repo `.env` (when *this*
+  repo genuinely needs a different token) → user config
+  (`%APPDATA%	eletran` / `~/.config/teletran`), plus a `teletran configure`
+  command that prompts without echoing, so a key never lands in shell history or
+  a terminal buffer, writes with restrictive permissions, and lists which
+  sources are configured and what each unconfigured one would buy. Constraint
+  that must survive the change: **no key is ever required.** Every source
+  degrades without one, or the tool stops being installable-and-usable in one
+  sitting. Open questions: OS keyring versus a plain file (a keyring breaks
+  headless and CI use, so at most an option); how to set restrictive permissions
+  meaningfully on Windows; and whether `serve` should tell the driving agent
+  which useful keys are missing (names and payoffs only, never values).
 - PRD §20 items: symbol outlines (`teletran[structure]`), companion MCP server
   docs, bioRxiv as a source.
 - **Choose a license before the repo ever goes public.** Deliberately unlicensed
