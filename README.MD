@@ -17,8 +17,10 @@ is actually worth pursuing.
 
 The loop:
 
-1. **Scan** — pull in recent developments relevant to the product (papers,
-   GitHub releases, the product's own backlog, general news).
+1. **Scan** — pull in recent developments relevant to the product: papers
+   (Europe PMC, OpenAlex, Semantic Scholar, arXiv), new repositories, the
+   product's own backlog, and general discussion. Every run reports which venues
+   were searched and which weren't.
 2. **Rank** — score each candidate on relevance, impact, feasibility, and how
    fast it could be validated.
 3. **Gate** — a human reviews the ranked list and greenlights what's worth
@@ -39,9 +41,12 @@ structure and memory; your own agent supplies the intelligence.
 
 ## Status
 
-Working software, not yet published to PyPI. Phases 0-8a of the implementation
+Working software, not yet published to PyPI. Phases 0-8b of the implementation
 plan are complete: the Collector, the MCP server, the build/resume machinery,
-the Product Brief and its scoring gate, and source hardening. Install it from a
+the Product Brief and its scoring gate, and seven sources — GitHub, arXiv, your
+repo's own issues, Hacker News, Europe PMC, OpenAlex and Semantic Scholar — so a
+product whose field publishes in journals is served as well as one whose field
+ships code. Install it from a
 local checkout — see [`teletran/README.md`](teletran/README.md) for the
 quickstart. The full design lives in two documents in [`teletran/`](teletran/):
 
