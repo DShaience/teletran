@@ -63,9 +63,10 @@ class _StubSource:
 
 
 class _FakeResponse:
-    def __init__(self, payload=None, text: str = "") -> None:
+    def __init__(self, payload=None, text: str = "", status_code: int = 200) -> None:
         self._payload = payload
         self.text = text
+        self.status_code = status_code
 
     def raise_for_status(self) -> None:
         pass
@@ -296,7 +297,7 @@ def test_github_query_adds_capped_not_clauses(monkeypatch: pytest.MonkeyPatch) -
     captured = {}
 
     def fake_get(url, params=None, headers=None, timeout=None):
-        captured["q"] = params["q"]
+        captured.setdefault("q", params["q"])
         return _FakeResponse({"items": []})
 
     monkeypatch.setattr(httpx, "get", fake_get)
@@ -319,7 +320,7 @@ def test_github_query_unchanged_without_exclusions(monkeypatch: pytest.MonkeyPat
     captured = {}
 
     def fake_get(url, params=None, headers=None, timeout=None):
-        captured["q"] = params["q"]
+        captured.setdefault("q", params["q"])
         return _FakeResponse({"items": []})
 
     monkeypatch.setattr(httpx, "get", fake_get)

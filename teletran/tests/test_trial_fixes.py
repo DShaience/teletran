@@ -215,8 +215,9 @@ def test_collector_skips_candidates_with_unusable_ids(tmp_path: Path) -> None:
 
 
 class _FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, status_code=200):
         self._payload = payload
+        self.status_code = status_code
 
     def raise_for_status(self):
         pass
@@ -233,7 +234,7 @@ def test_github_query_quotes_phrases_and_filters_for_new_traction(
     captured = {}
 
     def fake_get(url, params=None, headers=None, timeout=None):
-        captured["params"] = params
+        captured.setdefault("params", params)
         return _FakeResponse({"items": []})
 
     monkeypatch.setattr(httpx, "get", fake_get)

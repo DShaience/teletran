@@ -25,8 +25,9 @@ from teletran.models import Candidate
 
 
 class _FakeResponse:
-    def __init__(self, payload: dict) -> None:
+    def __init__(self, payload: dict, status_code: int = 200) -> None:
         self._payload = payload
+        self.status_code = status_code
 
     def raise_for_status(self) -> None:
         pass
@@ -43,6 +44,9 @@ def _config(tags: int, exclusions: int, term: str = "term") -> ProductConfig:
     )
 
 
+QUALIFIERS = "in:name,description created:>2026-01-01 stars:>=25"
+
+
 def _operators(query: str) -> int:
     return query.count(" OR ") + query.count(" NOT ")
 
@@ -55,7 +59,7 @@ def _operators(query: str) -> int:
     [(3, 5), (3, 4), (2, 5), (1, 6), (3, 0), (1, 0), (2, 3)],
 )
 def test_query_never_exceeds_githubs_operator_limit(tags: int, exclusions: int) -> None:
-    query = build_query(_config(tags, exclusions), "2026-01-01")
+    query = build_query(_config(tags, exclusions), QUALIFIERS)
 
     assert _operators(query) <= MAX_QUERY_OPERATORS
 
@@ -63,7 +67,7 @@ def test_query_never_exceeds_githubs_operator_limit(tags: int, exclusions: int) 
 def test_tags_claim_operators_first_and_exclusions_take_what_is_left() -> None:
     """Exclusions only save result slots -- run_collection_cycle filters them out of the
     results regardless -- so a tag is never dropped to make room for one."""
-    query = build_query(_config(3, 5), "2026-01-01")
+    query = build_query(_config(3, 5), QUALIFIERS)
 
     assert query.count(" OR ") == 2  # all three tags survive
     assert query.count(" NOT ") == 3  # 5 - 2 already spent
@@ -71,7 +75,7 @@ def test_tags_claim_operators_first_and_exclusions_take_what_is_left() -> None:
 
 
 def test_a_single_tag_still_gets_the_full_exclusion_cap() -> None:
-    query = build_query(_config(1, 6), "2026-01-01")
+    query = build_query(_config(1, 6), QUALIFIERS)
 
     assert query.count(" NOT ") == 5
 
@@ -79,7 +83,7 @@ def test_a_single_tag_still_gets_the_full_exclusion_cap() -> None:
 def test_query_never_uses_the_minus_form() -> None:
     """GitHub accepts the minus form on free text and then matches nothing at all, which
     is worse than the 422: it fails silently (verified against the live API 2026-09-14)."""
-    query = build_query(_config(3, 5), "2026-01-01")
+    query = build_query(_config(3, 5), QUALIFIERS)
 
     assert '-"' not in query
 
@@ -90,7 +94,7 @@ def test_query_never_uses_the_minus_form() -> None:
 def test_long_exclusions_are_trimmed_to_the_text_budget() -> None:
     config = _config(2, 5, term="an extremely long exclusion phrase about something")
 
-    query = build_query(config, "2026-01-01")
+    query = build_query(config, QUALIFIERS)
 
     searchable = query.split(" in:name,description")[0]
     text_length = len(searchable.replace(" OR ", " ").replace(" NOT ", " "))
@@ -101,7 +105,7 @@ def test_long_exclusions_are_trimmed_to_the_text_budget() -> None:
 def test_at_least_one_tag_survives_even_when_tags_alone_are_too_long() -> None:
     config = ProductConfig(product_name="Widget", domain_tags=["x" * 200, "y" * 200, "z" * 200])
 
-    query = build_query(config, "2026-01-01")
+    query = build_query(config, QUALIFIERS)
 
     assert query.count('"') >= 2
     assert "in:name,description" in query
