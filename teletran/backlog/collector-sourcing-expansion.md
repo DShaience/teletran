@@ -1,51 +1,39 @@
 ---
 area: collector
-status: agreed, not yet built
-size: large
+status: partly shipped in Phase 8b
+size: medium
 raised: 2026-09-18, after researching how other agent systems find new work
 ---
 
-# New sources, agent-proposed candidates, and a per-run sources table
+# Agent-proposed candidates, and a brief that chooses its own venues
 
-## Problem
+## Shipped in Phase 8b
 
-Two findings point the same way. First, every source defect across three trials
-came from an undocumented API behaviour — Hacker News quoted negatives returning
-zero, arXiv's 429s, GitHub's five-operator cap, GitHub's `-"phrase"` matching
-nothing silently. Writing our own client per source means re-learning each
-vendor's dialect one trial at a time. Second, and more important: the trial's
-candidates were generically on-topic but never domain-specific, because GitHub
-and arXiv are the wrong venues for a biomedical imaging product. The ranking was
-never the problem; the venues were.
+Europe PMC, OpenAlex and Semantic Scholar as sources; a registry that reports
+every known source as ready, disabled or unconfigured, in the CLI and as
+`poc-mas://sources`; shared pacing and retry; GitHub's progressive relaxation.
 
-Measured while researching this: OpenAlex's embedding search returned genuinely
-domain-specific 2026 work for a narrow chromosome-imaging query, where GitHub
-keyword search kept returning generic computer vision.
+## Still open
 
-## Proposed
-
-- **`propose_candidates`**, an MCP tool that lets the driving agent submit what
-  it found using whatever search tools it already has, recording provenance
-  (tool, query, raw fields) and verified mechanically by Teletran. It
-  *complements* the Collector's unattended baseline rather than replacing it:
-  agent-generated ideas cluster near their starting point, so the baseline must
-  not itself be agent-generated.
-- **New model-free sources:** OpenAlex (embedding search; free key required by
-  them since February 2026), Europe PMC (no key, covers PubMed plus the bio
-  preprint servers — this also covers the PRD §20 bioRxiv item), Semantic
-  Scholar (unauthenticated with backoff; they no longer issue keys to
-  third-party apps), and arXiv via its daily category feeds instead of the query
-  API.
-- **A Collector-side relevance signal** stored on each candidate, separate from
-  the agent's inferred score. This is the structural answer to the trial's
-  accountability finding: the ledger should distinguish what was found
-  mechanically from what an agent concluded.
+- **`propose_candidates`**, an MCP tool that lets the driving agent submit what it
+  found using whatever search tools it already has, recording provenance (tool,
+  query, raw fields) and verified mechanically by Teletran. It must *complement*
+  the Collector's unattended baseline rather than replace it: agent-generated
+  ideas cluster near their starting point, so the baseline must not itself be
+  agent-generated.
+- **A Collector-side relevance signal** stored on each candidate — OpenAlex
+  returns a `relevance_score`, GitHub a star count, and which tier of the
+  relaxation ladder answered is itself a signal. Storing it separately from the
+  agent's inferred score is the structural answer to the trial's accountability
+  finding: the ledger should distinguish what was found mechanically from what an
+  agent concluded. Needs a schema bump.
 - **The Product Brief proposes its own venues** — which sources, and which arXiv
-  categories — approved at the same gate as the tags. A disabled source stays
-  visible with its reason, so a blind spot can't form silently.
-- **A per-run sources table**: which sources ran, and which supported ones aren't
-  configured and what each would buy. Visibility, and discoverability of what
-  else is available.
+  categories — approved at the same gate as the tags. Phase 8b made venues
+  configurable; nothing yet proposes them. A disabled source stays visible with
+  its reason, so a blind spot can't form silently.
+- **arXiv via its daily category feeds** instead of the query API, which would
+  remove the timeouts that hit every trial round at the cost of filtering
+  locally.
 
 ## Stays optional
 
@@ -57,10 +45,5 @@ keyword search kept returning generic computer vision.
 
 ## Constraint
 
-No key ever becomes required, and Teletran still never calls a model.
-
-## Related
-
-`cli-per-user-credential-config.md` — worth doing *first*, since OpenAlex is the
-first source that can't run without a key and will be this feature's first real
-customer.
+No key ever becomes required beyond OpenAlex's, which the source degrades around
+by reporting itself unconfigured. Teletran still never calls a model.

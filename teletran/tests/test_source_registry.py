@@ -81,3 +81,39 @@ def test_status_lines_are_readable() -> None:
     assert any(line.startswith("  + ") for line in lines)
     assert any(line.startswith("  - ") for line in lines)
     assert any(line.startswith("  ? ") for line in lines)
+
+
+# --- the same picture, for the driving agent ---------------------------------
+
+
+def test_sources_resource_shows_the_agent_what_was_searched(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent scores what it's given; it should be able to see what wasn't searched."""
+    import asyncio
+    import json
+
+    from teletran.config import DEFAULT_CONFIG_FILENAME, save_config
+    from teletran.mcp_server.server import build_server
+
+    save_config(
+        ProductConfig(
+            product_name="Widget",
+            domain_tags=["vision"],
+            sources={"web": SourceConfig(enabled=False)},
+        ),
+        tmp_path / DEFAULT_CONFIG_FILENAME,
+    )
+    server = build_server(tmp_path)
+
+    async def read() -> str:
+        contents = list(await server.read_resource("poc-mas://sources"))
+        return contents[0].content
+
+    payload = json.loads(asyncio.run(read()))
+    states = {row["name"]: row["state"] for row in payload["sources"]}
+
+    assert states["web"] == "disabled"
+    assert states["openalex"] == "unconfigured"
+    assert states["europepmc"] == "ready"
+    assert "whole field" in payload["note"]

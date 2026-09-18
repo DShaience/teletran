@@ -545,6 +545,10 @@ rather than implying otherwise.
   approved brief (§12.7)
 - `poc-mas://product-brief` — the current brief, its status and version (§12.6)
 - `poc-mas://rubric` — dimensions, the 1–5 scale, weights, `relevance_threshold`
+- `poc-mas://sources` — every venue Teletran knows about and whether it was
+  searched, disabled for this product, or blocked for want of a credential. Where
+  Teletran looks decides what it can find, so the agent scoring the results must
+  be able to see what was never searched
 - `poc-mas://candidates/pending`
 - `poc-mas://ledger`
 - `poc-mas://ranked-table` — scored candidates above the relevance gate, with
@@ -647,6 +651,6 @@ rather than implying otherwise.
 - **Companion MCP servers** for deeper semantic code navigation — e.g. Serena
   (language-server-backed) or Repomix — documented as running *alongside*
   Teletran, never as dependencies of it.
-- **bioRxiv** and similar preprint servers as Collector sources, for
-  specialised scientific domains where relevant work appears as papers long
-  before it appears as code.
+- ~~**bioRxiv** and similar preprint servers as Collector sources~~ — shipped in
+  Phase 8b via Europe PMC, which aggregates PubMed, PMC, bioRxiv and medRxiv in
+  one keyless API, alongside OpenAlex and Semantic Scholar.

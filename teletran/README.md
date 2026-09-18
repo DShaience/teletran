@@ -85,7 +85,14 @@ credential only ever buys headroom, or access to something private:
 | GitHub repos | Works — 10 searches/min | 30 searches/min |
 | arXiv | Works | No key exists |
 | Hacker News | Works | No key exists |
+| Europe PMC | Works | No key exists |
+| Semantic Scholar | Works | Keys are no longer issued to third-party apps |
 | Your repo's issues | Works for a **public** repo | Required for a **private** one |
+| **OpenAlex** | **Cannot run** | Required — free and self-serve at openalex.org |
+
+OpenAlex is the one source that needs a credential, and the only one worth going
+to get: it matches on *meaning* rather than keywords, which is what a narrow
+research domain needs. Everything else runs out of the box.
 
 When you do use one, `poc-mas.yaml` holds only the *name* of the environment
 variable to read it from (`sources.github.token_env: GITHUB_TOKEN`), never the
@@ -117,12 +124,49 @@ Two details that cost people time:
 teletran collect --path .
 ```
 
-Fetches from GitHub, arXiv, your configured repo's issues, and Hacker News;
+Fetches from every configured source -- GitHub, arXiv, your repo's issues,
+Hacker News, Europe PMC, OpenAlex and Semantic Scholar -- then
 dedupes mechanically against the ledger; logs every run to
 `poc-results/collector.log` (including per-source failures, which don't abort
 the cycle, and warnings from a source that degraded without failing -- a
 server-side search timeout, say, where you saw only part of the field). This is what you'd put on a cron job / scheduled task / CI
 schedule -- it needs no AI credentials at all.
+
+Every run ends with a table of every source Teletran knows about, marked ready
+(`+`), disabled (`-`), or unconfigured (`?`), so you can see what *wasn't*
+searched as easily as what was:
+
+```
+Sources:
+  + europepmc: biomedical literature: PubMed, PMC, bioRxiv and medRxiv
+  - web: disabled in poc-mas.yaml -- Hacker News discussion
+  ? openalex: no OPENALEX_API_KEY set -- the strongest source for a narrow
+    research domain, where keyword search returns only generic work
+```
+
+## Choosing venues
+
+Where Teletran looks decides what it can find. A product whose field publishes in
+journals sees little from GitHub and Hacker News; a developer-tooling product is
+the reverse. Tune per source in `poc-mas.yaml`:
+
+```yaml
+sources:
+  web:
+    enabled: false        # Hacker News is noise for this product
+  github:
+    min_stars: 0          # a niche field has no 25-star repos
+    recency_days: 365
+  europepmc:
+    max_results: 10       # the first run backfills a whole window
+```
+
+`min_stars` deserves a note. GitHub's default asks for repos created recently
+*and* already carrying 25 stars, which is right for a busy field and starves a
+narrow one -- a chromosome-imaging tool published last month will never qualify.
+Rather than lowering the bar for everyone, the source retries progressively
+looser searches when the strict one comes back empty, and says which tier
+answered. Set `min_stars: 0` to skip the strict tier entirely.
 
 ## Connect an agent
 
@@ -197,9 +241,10 @@ rest.
 
 ## Status
 
-Phases 0-8a of the implementation plan are complete: data layer, all four
+Phases 0-8b of the implementation plan are complete: data layer, all four
 Collector sources, the MCP server, branch/build/resume machinery, a polish pass
 (schema-version checking, this README), fixes from the first live trial, and
 the Product Brief (repo profile, approval gate, relevance gate, grounded
 scores, staleness and drift), and source hardening (GitHub's operator budget,
-source warnings, `.env` loading).
+source warnings, `.env` loading), and research sources (Europe PMC, OpenAlex,
+Semantic Scholar, a source registry and per-run source reporting).

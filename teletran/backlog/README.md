@@ -21,11 +21,10 @@ permanent record. This directory is a queue, not a history.
 
 | Item | Area | Size | Why it's here |
 |---|---|---|---|
-| [`collector-sourcing-expansion`](collector-sourcing-expansion.md) | collector | large | The trial's candidates were on-topic but never domain-specific: the venues were wrong |
+| [`collector-sourcing-expansion`](collector-sourcing-expansion.md) | collector | medium | Partly shipped in 8b; agent-proposed candidates and brief-chosen venues remain |
 | [`cli-per-user-credential-config`](cli-per-user-credential-config.md) | cli | medium | Tokens are per repo today; they're per person. Worth doing before the new sources |
 | [`mcp-abandon-poc`](mcp-abandon-poc.md) | mcp | small | Nothing reverses a `greenlight` |
 | [`mcp-commit-ledger-for-triage`](mcp-commit-ledger-for-triage.md) | mcp | small | Triage decisions can sit uncommitted indefinitely |
-| [`collector-source-retry-with-backoff`](collector-source-retry-with-backoff.md) | collector | small | arXiv timed out in every trial round, losing the source for the cycle |
 | [`collector-repo-issues-404-message`](collector-repo-issues-404-message.md) | collector | tiny | A private repo reads as "doesn't exist" |
 | [`collector-empty-description-filter`](collector-empty-description-filter.md) | collector | tiny | A bare repo name is nothing to score against |
 | [`docs-mcp-registration-and-reconnect`](docs-mcp-registration-and-reconnect.md) | docs | small | The documented registration path silently fails in VS Code |
