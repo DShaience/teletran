@@ -5,6 +5,46 @@ that introduced it, referenced in parentheses). Focused on the big blocks —
 design docs and phase completions — not every individual commit. Newest
 first.
 
+## 2026-09-18
+
+- **Phase 8a — source hardening.** The second live trial found the GitHub source
+  returning nothing at all once a real Product Brief was approved. Root cause:
+  GitHub allows five `AND`/`OR`/`NOT` operators per query in total, and Teletran
+  capped tag `OR`s and exclusion `NOT`s as two independent lists. Three tags plus
+  five exclusions is seven operators, so the search 422'd and the source went
+  silent exactly when the brief was specific enough to be useful. Tags now claim
+  operators first and exclusions take what is left, which costs nothing: the
+  Collector filters every excluded term out of the results afterwards regardless,
+  so a query negative only ever saved result slots. The obvious shortcut —
+  `-"phrase"` instead of `NOT "phrase"` — is ruled out and tested against,
+  because GitHub answers 200 and matches nothing, failing silently where the 422
+  at least announced itself. Also honours the documented 256-character limit on
+  query text, trimming exclusions before tags and never below one tag. Verified
+  against the live API: the exact shape that produced three errors and zero
+  candidates in the trial now returns thirty candidates and no errors.
+- **Sources can report degrading without failing.** A source may now record
+  warnings that the collection cycle drains, logs and surfaces, separately from
+  the errors that kill a source for a run. First user: GitHub's
+  `incomplete_results`, which means the search timed out server-side and the run
+  saw only part of the field — previously indistinguishable from a quiet week.
+- **`.env` support.** `poc-mas.yaml` still holds only the *name* of an
+  environment variable, never a value, but the values no longer have to be
+  exported by hand in every terminal: Teletran reads `<repo_root>/.env` on
+  `collect` and `serve`. A variable already set in the real environment wins, so
+  a one-off export or a CI secret beats a stale checked-out file, and only the
+  names a file supplied are ever echoed or logged. `teletran init` now adds
+  `.env` to the repo's `.gitignore` and writes a `.env.example`, closing a PRD
+  §18 gap where init was specified to do this and never did.
+- **Documentation.** The root README no longer claims the project is pre-code.
+  The package README gains a Credentials section, including the two things that
+  actually bite: private-repo issues need a token with the full `repo` scope
+  rather than `public_repo`, and GitHub answers 404 rather than 403 for a repo it
+  can't see. The implementation plan records the agreed sourcing direction for
+  the next phase — agent-proposed candidates with provenance, OpenAlex, Europe
+  PMC, Semantic Scholar unauthenticated, arXiv category feeds, a brief that
+  proposes its own sources, and a per-run table of which sources were used and
+  which supported ones aren't configured. (`db11bbf`)
+
 ## 2026-09-14
 
 - **Phase 7 — the Product Brief.** Scores are now grounded in an understanding
