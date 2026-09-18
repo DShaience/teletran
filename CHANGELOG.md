@@ -5,6 +5,52 @@ that introduced it, referenced in parentheses). Focused on the big blocks —
 design docs and phase completions — not every individual commit. Newest
 first.
 
+## 2026-09-18 (later)
+
+- **Phase 8b — research sources.** The beta tester's candidates had been
+  "generically on-topic" for three rounds, and after the Phase 8a fix they were
+  still zero. Two causes, neither of them the 422.
+  - *Wrong venues.* A biomedical imaging product's field publishes in PubMed and
+    the preprint servers; Teletran was searching GitHub, arXiv and Hacker News.
+    Three sources now cover that ground. **Europe PMC** needs no key at all and
+    aggregates PubMed, PMC, bioRxiv and medRxiv, returning full abstracts, so
+    candidates arrive with real text to score rather than a bare title.
+    **OpenAlex** matches on *meaning* rather than keywords across 250M+ works —
+    the one source that needs a credential, free and self-serve, and the one
+    worth going to get for a narrow domain. **Semantic Scholar** runs
+    unauthenticated by design, since keys are no longer issued to third-party
+    apps, and takes results in relevance order: sorting by date surfaced case
+    reports published that morning and lost abstracts for 8 of 20 results, while
+    relevance order surfaced the field's actual foundation models.
+  - *A starvation filter.* The GitHub source demanded a repo be created in the
+    last 180 days **and** already have 25+ stars. That is a fine guess for a busy
+    field and fatal for a narrow one, where a tool published last month will
+    never qualify — verified live: the strict search returns 0 for the tester's
+    tags, dropping the star floor returns 5 on-topic repos. The source now walks
+    progressively looser searches and stops at the first that finds anything,
+    relaxing only when the strict one comes back empty, and reporting which tier
+    answered so the human scoring the results knows they are newer and less
+    established than usual.
+  - Measured end to end with the tester's own domain tags: **0 candidates before,
+    85 after**, across five sources, 71 of them carrying a full abstract.
+- **Every run says where it looked.** A registry replaces the hardcoded source
+  list, and reports every venue Teletran knows about as ready, disabled, or
+  unconfigured — an unconfigured one saying what configuring it would add. It
+  appears both in the `collect` output and as a new `poc-mas://sources` resource,
+  because an agent that can't tell "this field produced nothing" from "this field
+  was never searched" will score whatever is in front of it as though it were the
+  whole field. Sources are now tunable per product: `enabled`, `min_stars`,
+  `recency_days`, `max_results`.
+- **Shared HTTP for every source.** One place for per-host pacing (arXiv wants one
+  request per three seconds, OpenAlex's semantic search one per second) and one
+  retry with backoff that honours `Retry-After` from a header or a JSON body,
+  while never retrying a 4xx that means we asked wrongly. A retry that happens is
+  reported, because a run that limped is not a clean one. It earned itself on its
+  first live outing by recovering an OpenAlex 504. This closes the retry item that
+  arXiv's timeouts had earned in every trial round.
+- **Working documents are now gitignored**, not merely kept untracked by hand.
+  (`5977c81`)
+
 ## 2026-09-18
 
 - **Phase 8a — source hardening.** The second live trial found the GitHub source
