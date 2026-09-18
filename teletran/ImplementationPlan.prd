@@ -249,83 +249,11 @@ exercised without any LLM involved.
 **Open for Phase 7**
 
 None — every Phase 7 decision is resolved above.
+
 ## 6. Backlog (not yet phased)
 
-Carried from the first live trial's findings; not part of the Product Brief work.
-
-- `abandon_poc` — removes a POC's worktree, never its branch (PRD §13) — plus
-  making `create_poc_branch` idempotent, so re-greenlighting can't hard-fail.
-- A clearer `repo_issues` 404 message: "not found, or private with no
-  `token_env` configured."
-- One retry with backoff for Collector sources, so a single slow response
-  doesn't silently lose a source for a whole cycle.
-- README: lead with a project-level `.mcp.json`; note that an agent's permission
-  mode may block `pip install` / `teletran init`; document the reconnect cycle
-  for picking up a local build.
-- Collector: drop or deprioritise candidates with empty descriptions.
-- **Commit triage decisions** (found while smoke-testing Phase 7, not in the
-  trial). `submit_score`, `dismiss`, `greenlight` and `reject` write ledger files
-  but aren't commit points (PRD §13.1). Nothing is lost, since the files are on
-  disk and the next Collector run commits them. But without a scheduled
-  Collector, decisions can sit uncommitted until someone switches branches or
-  cleans the tree. Proposed: a `commit_ledger` tool the agent calls once at the
-  end of a triage pass (one commit per session, not per action), plus an
-  uncommitted-changes count in `poc-mas://ranked-table`. Committing on every
-  action is ruled out: noisy history, and it would trip the base-branch guard
-  whenever triage runs from a feature branch. Revisit after the next trial.
-- **Sourcing (the next phase, researched and agreed, not yet built).** Three
-  trials in a row lost time to a source's undocumented query behaviour, and the
-  trial's own conclusion was that its candidates were generically on-topic but
-  never domain-specific. Both point the same way: the fetching is commodity work
-  and the venues were wrong. Agreed direction:
-  - `propose_candidates`, an MCP tool that lets the driving agent submit what it
-    found with whatever search tools it already has, recording provenance (tool,
-    query, raw fields) and verified mechanically by Teletran. It complements the
-    Collector's unattended baseline rather than replacing it — agents narrow
-    toward their starting point, so the baseline must not be agent-generated.
-  - New model-free sources: OpenAlex (embedding search, keyed and free),
-    Europe PMC (no key, covers PubMed and the bio preprint servers), Semantic
-    Scholar (unauthenticated with backoff — they no longer issue keys to
-    third-party apps), and arXiv via its daily category feeds instead of the
-    query API. Each stores its own relevance signal, which also gives the ledger
-    a Collector-side number separate from the agent's inferred score.
-  - The Product Brief proposes which *sources* to use and which arXiv categories
-    to watch, approved at the same gate as the tags. A disabled source stays
-    visible with its reason, so a blind spot can't form silently.
-  - Every run reports a table of sources used *and* supported sources that
-    aren't configured, with the reason — visibility, and discoverability of what
-    else is available.
-  - Third-party search backends (e.g. an MCP server or CLI that already wraps 20+
-    paper sources) stay an optional, flagged source, never a hard dependency.
-    Paid vendors (Exa, Parallel, Valyu) are opt-in only and documented as such:
-    they cost money, send the brief's terms to a third party, and put a model in
-    the loop on their side.
-- **Per-user credential configuration (`teletran configure`).** Two kinds of
-  configuration are currently conflated. *What to watch* — `domain_tags`,
-  exclusions, the brief, the base branch — is per repo, belongs in
-  `poc-mas.yaml`, and should be committed so a team shares it. *How to reach the
-  APIs* is per person and per machine, and shouldn't be near the repo at all.
-  Today both sit side by side, so one person watching three repos from one
-  install copies the same token three times, rotates it in three places, and
-  keeps three secret files that only a `.gitignore` rule stands between and
-  disclosure. Proposed: a precedence chain of real environment variable (wins
-  always, so CI and one-off overrides keep working) → repo `.env` (when *this*
-  repo genuinely needs a different token) → user config
-  (`%APPDATA%	eletran` / `~/.config/teletran`), plus a `teletran configure`
-  command that prompts without echoing, so a key never lands in shell history or
-  a terminal buffer, writes with restrictive permissions, and lists which
-  sources are configured and what each unconfigured one would buy. Constraint
-  that must survive the change: **no key is ever required.** Every source
-  degrades without one, or the tool stops being installable-and-usable in one
-  sitting. Open questions: OS keyring versus a plain file (a keyring breaks
-  headless and CI use, so at most an option); how to set restrictive permissions
-  meaningfully on Windows; and whether `serve` should tell the driving agent
-  which useful keys are missing (names and payoffs only, never values).
-- PRD §20 items: symbol outlines (`teletran[structure]`), companion MCP server
-  docs, bioRxiv as a source.
-- **Choose a license before the repo ever goes public.** Deliberately unlicensed
-  for now, which means all rights reserved by default. The stated preference is
-  as restrictive as possible, which points toward a proprietary or
-  source-available license rather than an OSI open-source one. Note that making a
-  repo public on GitHub lets other users view and fork it under GitHub's Terms of
-  Service even when no license is present.
+One file per item in [`backlog/`](backlog/), indexed by
+[`backlog/README.md`](backlog/README.md). Kept out of this document because a
+backlog churns and a plan shouldn't: items arrive from live trials between
+phases, and each one deserves room for its own problem statement, the
+alternatives ruled out, and the questions still open.
