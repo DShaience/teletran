@@ -34,12 +34,14 @@ class CollectionResult:
         self.skipped = 0
         self.excluded = 0
         self.errors: list[str] = []
+        self.warnings: list[str] = []
 
     def __repr__(self) -> str:
         return (
             f"CollectionResult(fetched={self.fetched}, new={self.new}, "
             f"duplicates={self.duplicates}, skipped={self.skipped}, "
-            f"excluded={self.excluded}, errors={len(self.errors)})"
+            f"excluded={self.excluded}, errors={len(self.errors)}, "
+            f"warnings={len(self.warnings)})"
         )
 
 
@@ -63,6 +65,13 @@ def run_collection_cycle(
             result.errors.append(message)
             _append_log(log_path, message)
             continue
+
+        for warning in getattr(source, "warnings", None) or []:
+            # A source that degraded but still returned something (a partial page, a
+            # skipped credential) must not look identical to a clean run.
+            message = f"{now.isoformat()} WARNING source={source.name}: {warning}"
+            result.warnings.append(message)
+            _append_log(log_path, message)
 
         result.fetched += len(candidates)
         for candidate in candidates:
@@ -110,7 +119,8 @@ def run_collection_cycle(
     summary = (
         f"{now.isoformat()} collect: fetched={result.fetched} new={result.new} "
         f"duplicates={result.duplicates} skipped={result.skipped} "
-        f"excluded={result.excluded} errors={len(result.errors)}"
+        f"excluded={result.excluded} errors={len(result.errors)} "
+        f"warnings={len(result.warnings)}"
     )
     _append_log(log_path, summary)
 

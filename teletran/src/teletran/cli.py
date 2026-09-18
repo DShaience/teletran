@@ -8,6 +8,7 @@ import typer
 
 from .collector.run import run_collection_cycle
 from .config import DEFAULT_CONFIG_FILENAME, ProductConfig, load_config, save_config
+from .env import ensure_env_ignored, load_repo_env, write_env_example
 from .ledger import ledger_dir
 
 app = typer.Typer(help="Teletran -- a POC-capable multi-agent system.")
@@ -36,6 +37,11 @@ def init(
     if not keep_file.exists():
         keep_file.touch()
 
+    if ensure_env_ignored(repo_root):
+        typer.echo("Added .env to .gitignore")
+    if write_env_example(repo_root):
+        typer.echo("Created .env.example -- copy it to .env and fill in any API keys")
+
     collector_log = repo_root / "poc-results" / "collector.log"
     collector_log.parent.mkdir(parents=True, exist_ok=True)
     if not collector_log.exists():
@@ -51,7 +57,11 @@ def serve(
     """Run the Teletran MCP server over stdio for a driving agent to connect to."""
     from .mcp_server.server import serve as run_server
 
-    run_server(path.resolve())
+    repo_root = path.resolve()
+    # Silently: stdout is the MCP transport, so anything printed here corrupts the
+    # protocol stream.
+    load_repo_env(repo_root)
+    run_server(repo_root)
 
 
 @app.command()
@@ -65,15 +75,23 @@ def collect(
         typer.echo(f"No {DEFAULT_CONFIG_FILENAME} found at {repo_root} -- run 'teletran init' first.")
         raise typer.Exit(code=1)
 
+    supplied = load_repo_env(repo_root)
+    if supplied:
+        # Names only. A value must never reach a terminal, a log, or an agent's context.
+        typer.echo(f"Loaded {len(supplied)} variable(s) from .env: {', '.join(supplied)}")
+
     config = load_config(config_path)
     result = run_collection_cycle(repo_root, config)
     typer.echo(
         f"Collected: fetched={result.fetched} new={result.new} "
         f"duplicates={result.duplicates} skipped={result.skipped} "
-        f"excluded={result.excluded} errors={len(result.errors)}"
+        f"excluded={result.excluded} errors={len(result.errors)} "
+        f"warnings={len(result.warnings)}"
     )
     for error in result.errors:
         typer.echo(f"  ! {error}")
+    for warning in result.warnings:
+        typer.echo(f"  ~ {warning}")
 
 
 def main() -> None:

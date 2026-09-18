@@ -52,6 +52,7 @@ cd /path/to/the/repo/you/want/teletran/to/watch
 pip install "/path/to/your/teletran/checkout/teletran"
 teletran init --path . --product-name "My Product"
 # edit poc-mas.yaml: at least set domain_tags
+cp .env.example .env               # then fill in any API keys you have
 teletran collect --path .          # populate the ledger once, manually
 teletran serve --path .            # then point your MCP-capable agent at this
 ```
@@ -65,11 +66,36 @@ teletran init --path . --product-name "My Product"
 This scaffolds `poc-mas.yaml` (the product config), `poc-results/` (the
 durable ledger and outcome reports -- kept separate from any POC's code so
 discarding a POC's branch never loses what was learned from it), and adds a
-`.gitkeep` under the ledger directory.
+`.gitkeep` under the ledger directory. It also adds `.env` to the repo's
+`.gitignore` and writes a `.env.example`, so credentials have an obvious home
+that git won't pick up.
 
 Edit `poc-mas.yaml` to add at least `domain_tags` (what the Collector
 searches for) and, if you want the `repo_issues` source, a
 `sources.repo_issues.repo: owner/name` entry.
+
+## Credentials
+
+`poc-mas.yaml` never holds a secret -- only the *name* of an environment
+variable to read one from (`sources.github.token_env: GITHUB_TOKEN`). Put the
+values in a `.env` file next to `poc-mas.yaml` and Teletran loads them on every
+`collect` and `serve`:
+
+```
+GITHUB_TOKEN=...              # raises search from 10 to 30 requests/min
+TELETRAN_CONTACT_EMAIL=...    # optional, not a secret -- see below
+```
+
+A variable already set in the real environment wins over the file, so a one-off
+export or a CI secret beats a stale checked-out `.env`. Teletran only ever
+prints the *names* it loaded, never the values.
+
+Everything works without any credentials; a token only buys rate limit. Two
+things worth knowing: reading issues from a **private** repo needs a token with
+the full `repo` scope (`public_repo` is not enough, and GitHub answers 404
+rather than 403 when it can't see the repo), and a contact address puts you in
+the "polite pool" of several scholarly APIs -- higher limits and a warning email
+before any block, at the cost of that address appearing in their logs.
 
 ## Run the Collector
 
@@ -80,7 +106,8 @@ teletran collect --path .
 Fetches from GitHub, arXiv, your configured repo's issues, and Hacker News;
 dedupes mechanically against the ledger; logs every run to
 `poc-results/collector.log` (including per-source failures, which don't abort
-the cycle). This is what you'd put on a cron job / scheduled task / CI
+the cycle, and warnings from a source that degraded without failing -- a
+server-side search timeout, say, where you saw only part of the field). This is what you'd put on a cron job / scheduled task / CI
 schedule -- it needs no AI credentials at all.
 
 ## Connect an agent
@@ -156,8 +183,9 @@ rest.
 
 ## Status
 
-Phases 0-7 of the implementation plan are complete: data layer, all four
+Phases 0-8a of the implementation plan are complete: data layer, all four
 Collector sources, the MCP server, branch/build/resume machinery, a polish pass
 (schema-version checking, this README), fixes from the first live trial, and
 the Product Brief (repo profile, approval gate, relevance gate, grounded
-scores, staleness and drift).
+scores, staleness and drift), and source hardening (GitHub's operator budget,
+source warnings, `.env` loading).

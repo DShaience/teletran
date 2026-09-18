@@ -604,8 +604,17 @@ rather than implying otherwise.
   `sources.github.token_env: GITHUB_TOKEN`), never the value itself. Collector
   runs (local shell, cron, or CI) read the actual token from the environment
   at runtime, so the config stays portable and safe to commit.
-- `teletran init` adds common local-secret file patterns (e.g. `.env`) to
-  `.gitignore` as a backstop.
+- **`.env` next to `poc-mas.yaml`.** Leaving every value to the shell means
+  re-exporting keys in each new terminal, which is friction that pushes people
+  toward pasting secrets into config instead. Teletran loads `<repo_root>/.env`
+  on `collect` and `serve`. A variable already set in the real environment wins,
+  so a one-off export or a CI secret beats a stale checked-out file. Only the
+  *names* a file supplied are ever echoed or logged — a value must never reach a
+  terminal, a log, or an agent's context. `serve` loads it silently, because
+  stdout is the MCP transport.
+- `teletran init` adds `.env` to `.gitignore` and writes a `.env.example`, as a
+  backstop: Teletran's own commits stage explicit paths only, but a human's
+  `git add -A` does not.
 
 ## 19. Open Assumptions & Risks
 
