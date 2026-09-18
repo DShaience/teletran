@@ -10,10 +10,9 @@ from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
 
-import httpx
-
 from ...config import ProductConfig
 from ...models import Candidate
+from ..http import request
 
 GITHUB_SEARCH_URL = "https://api.github.com/search/repositories"
 MAX_DOMAIN_TAGS_PER_QUERY = 3
@@ -29,13 +28,17 @@ MAX_QUERY_OPERATORS = 5
 # The documented limit is on query text, "not including operators or qualifiers".
 MAX_QUERY_TEXT_CHARS = 256
 
+# in:name,description deliberately excludes readme -- readme matching pulls in
+# "awesome list" repos that merely mention the term.
+SEARCH_SCOPE = "in:name,description"
+
 
 def _phrase(text: str) -> str:
     """A quoted search phrase. Embedded quotes would unbalance the query, so they go."""
     return '"{}"'.format(text.strip().replace('"', ""))
 
 
-def build_query(config: ProductConfig, created_after: str) -> str:
+def build_query(config: ProductConfig, qualifiers: str) -> str:
     """Build the search query inside GitHub's operator and length budgets.
 
     Domain tags are what the search is *for*, so they claim operators first; exclusions
@@ -59,16 +62,49 @@ def build_query(config: ProductConfig, created_after: str) -> str:
 
     clauses = " OR ".join(phrases)
     clauses += "".join(f" NOT {negative}" for negative in negatives)
-    # in:name,description deliberately excludes readme -- readme matching pulls in
-    # "awesome list" repos that merely mention the term. created:/stars: make this
-    # a *new developments* feed: recently created work that already drew attention,
-    # rather than the same established libraries on every run.
-    return f"{clauses} in:name,description created:>{created_after} stars:>={MIN_STARS}"
+    return f"{clauses} {qualifiers}".rstrip()
 
 
 def _query_text_length(phrases: list[str], negatives: list[str]) -> int:
     """Length of the searchable text, excluding operators and qualifiers as GitHub does."""
     return sum(len(part) for part in phrases + negatives) + max(len(phrases) + len(negatives) - 1, 0)
+
+
+def search_tiers(min_stars: int, recency_days: int, cutoff: str) -> list[tuple[str, str]]:
+    """Progressively relaxed searches, to be tried until one finds something.
+
+    "Created recently *and* already noticed" is the right first guess for a busy field and
+    a starvation filter for a narrow one: a chromosome-imaging tool published last month
+    will never have 25 stars. The trial's zero-candidate run was this, not the operator
+    bug -- for its domain tags the strict tier returns 0 while dropping the star floor
+    returns 5 on-topic repos. Rather than lowering the bar for every product, drop it only
+    when the strict search comes back empty, and say which tier answered: "newer and less
+    established than usual" is something the human scoring them should know.
+    """
+    first = (
+        f"{SEARCH_SCOPE} created:>{cutoff} stars:>={min_stars}"
+        if min_stars
+        else f"{SEARCH_SCOPE} created:>{cutoff}"
+    )
+    tiers = [(first, "")]
+    if min_stars:
+        tiers.append(
+            (
+                f"{SEARCH_SCOPE} created:>{cutoff}",
+                f"No repo created in the last {recency_days} days had {min_stars}+ stars, "
+                "so the traction floor was dropped for this run: these results are newer "
+                "and less established than usual.",
+            )
+        )
+    tiers.append(
+        (
+            f"{SEARCH_SCOPE} pushed:>{cutoff}",
+            f"Nothing matching was created in the last {recency_days} days, so this run "
+            "fell back to repos merely *updated* in that window: they may be long-standing "
+            "projects rather than new developments.",
+        )
+    )
+    return tiers
 
 
 class GitHubSource:
@@ -89,19 +125,33 @@ class GitHubSource:
             if token:
                 headers["Authorization"] = f"Bearer {token}"
 
-        created_after = (
-            datetime.now(timezone.utc) - timedelta(days=RECENCY_WINDOW_DAYS)
-        ).date().isoformat()
-        params = {
-            "q": build_query(config, created_after),
-            "sort": "stars",
-            "order": "desc",
-            "per_page": 20,
-        }
+        min_stars = MIN_STARS
+        recency_days = RECENCY_WINDOW_DAYS
+        if source_config:
+            if source_config.min_stars is not None:
+                min_stars = max(source_config.min_stars, 0)
+            if source_config.recency_days is not None:
+                recency_days = max(source_config.recency_days, 1)
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=recency_days)).date().isoformat()
 
-        response = httpx.get(GITHUB_SEARCH_URL, params=params, headers=headers, timeout=15.0)
-        response.raise_for_status()
-        payload = response.json()
+        payload: dict = {}
+        for qualifiers, relaxation in search_tiers(min_stars, recency_days, cutoff):
+            payload = request(
+                GITHUB_SEARCH_URL,
+                params={
+                    "q": build_query(config, qualifiers),
+                    "sort": "stars",
+                    "order": "desc",
+                    "per_page": 20,
+                },
+                headers=headers,
+                warnings=self.warnings,
+                label="GitHub search",
+            ).json()
+            if payload.get("items"):
+                if relaxation:
+                    self.warnings.append(relaxation)
+                break
 
         if payload.get("incomplete_results"):
             # GitHub timed out mid-search and returned only what it had. Silently treating

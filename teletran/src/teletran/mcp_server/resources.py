@@ -12,6 +12,7 @@ from pathlib import Path
 from mcp.server import MCPServer
 
 from ..brief import SECTION_TITLES, current_draft, is_stale, latest_approved, render_markdown
+from ..collector.registry import resolve
 from ..config import DEFAULT_CONFIG_FILENAME, load_config
 from ..ledger import list_entries, load_entry
 from ..models import LedgerEntry, POCStatus
@@ -78,6 +79,34 @@ def register(server: MCPServer, repo_root: Path) -> None:
                     "feasibility": "Inverse of complexity -- how tractable a minimal POC is.",
                     "time_to_signal": "How fast a minimal POC could produce signs of oil.",
                 },
+            },
+            indent=2,
+        )
+
+    @server.resource("poc-mas://sources")
+    def get_sources() -> str:
+        """Which venues the Collector searches, and which it can't."""
+        config = _config()
+        _, statuses = resolve(config)
+        return json.dumps(
+            {
+                "sources": [
+                    {"name": s.name, "state": s.state, "detail": s.detail} for s in statuses
+                ],
+                "states": {
+                    "ready": "searched on every Collector run",
+                    "disabled": "switched off for this product in poc-mas.yaml",
+                    "unconfigured": (
+                        "cannot run until a credential is set; detail says what it would add"
+                    ),
+                },
+                "note": (
+                    "Where Teletran looks decides what it can find. A product whose field "
+                    "publishes in journals will see little from GitHub and Hacker News, and "
+                    "vice versa. If a venue that matters is unconfigured or disabled, say so "
+                    "when reporting on the candidates rather than scoring what happens to be "
+                    "there as though it were the whole field."
+                ),
             },
             indent=2,
         )

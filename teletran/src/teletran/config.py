@@ -24,9 +24,22 @@ DEFAULT_RUBRIC_WEIGHTS = {
 class SourceConfig(BaseModel):
     """Per-source override, including credential indirection (PRD §18 — no secrets in config)."""
 
+    enabled: bool = True
+    """Lets a brief switch a whole venue off for this product. A disabled source still
+    appears in the sources table with its reason, so a blind spot can't form silently."""
     token_env: Optional[str] = None
     repo: Optional[str] = None
     """GitHub 'owner/name' -- used by the repo_issues source to know which repo to watch."""
+    min_stars: Optional[int] = None
+    """GitHub only. Overrides the default traction floor; 0 disables it. A narrow field
+    has no 25-star repos, so the default starves exactly the products Teletran is for."""
+    recency_days: Optional[int] = None
+    """How far back a source looks for new work."""
+    max_results: Optional[int] = None
+    """Cap on candidates per run. The first run against a fresh ledger backfills a whole
+    window and can return a hundred candidates across all sources; later runs only see
+    the delta, because dedup drops what's already there. Lower this if triage is the
+    bottleneck."""
 
 
 class BriefConfig(BaseModel):

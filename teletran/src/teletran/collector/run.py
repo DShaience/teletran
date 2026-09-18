@@ -13,17 +13,7 @@ from ..models import Candidate, LedgerEntry, POCStatus
 from .base import Source
 from ..util import is_valid_entry_id
 from .dedup import find_duplicate, normalize_title
-from .sources.arxiv import ArxivSource
-from .sources.github import GitHubSource
-from .sources.repo_issues import RepoIssuesSource
-from .sources.web import HackerNewsSource
-
-DEFAULT_SOURCES: list[Source] = [
-    GitHubSource(),
-    ArxivSource(),
-    RepoIssuesSource(),
-    HackerNewsSource(),
-]
+from .registry import SourceStatus, resolve
 
 
 class CollectionResult:
@@ -35,6 +25,7 @@ class CollectionResult:
         self.excluded = 0
         self.errors: list[str] = []
         self.warnings: list[str] = []
+        self.source_status: list[SourceStatus] = []
 
     def __repr__(self) -> str:
         return (
@@ -57,7 +48,15 @@ def run_collection_cycle(
     log_path = repo_root / "poc-results" / "collector.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    for source in sources if sources is not None else DEFAULT_SOURCES:
+    if sources is None:
+        sources, result.source_status = resolve(config)
+        for status in result.source_status:
+            if status.state != "ready":
+                # Logged, not warned: a source nobody configured isn't a degraded run,
+                # but it should never be invisible either.
+                _append_log(log_path, f"{now.isoformat()} SOURCE {status.state}: {status.name}")
+
+    for source in sources:
         try:
             candidates = source.fetch(config)
         except Exception as exc:  # noqa: BLE001 -- a failing source must not abort the cycle (PRD §10).

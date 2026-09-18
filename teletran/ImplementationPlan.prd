@@ -203,6 +203,23 @@ rewriting `poc-mas.yaml` — comes after its inputs are proven.
   the `.gitignore` rule and a `.env.example` (PRD §18). *Demoable:* collect with
   three domain tags and five exclusions — the shape that returned three errors
   and zero candidates in the trial.
+- **8b — Research sources.** The trial's real finding wasn't the 422; it was that
+  its candidates were generically on-topic. The cause was venue: a biomedical
+  imaging product's field publishes in PubMed and the preprint servers, and
+  Teletran was searching GitHub, arXiv and Hacker News. Adds **Europe PMC**
+  (keyless, aggregates PubMed/PMC/bioRxiv/medRxiv, full abstracts), **OpenAlex**
+  (embedding search over 250M+ works, free key required, one request per second)
+  and **Semantic Scholar** (unauthenticated, relevance order rather than
+  newest-first). A registry replaces the hardcoded source list and reports every
+  known source on every run as ready, disabled or unconfigured — an unconfigured
+  one saying what it would add — surfaced both in the CLI and as
+  `poc-mas://sources`, because the agent scoring results should see what was
+  never searched. GitHub's traction floor now relaxes progressively instead of
+  returning nothing, which was the *other* cause of the tester's zero. A shared
+  `collector/http.py` gives every source pacing and one retry honouring
+  Retry-After. *Demoable:* the tester's own domain tags, which returned zero
+  candidates, return eighty-five across five sources, most carrying a full
+  abstract.
 
 ## 4. Testing Strategy
 
