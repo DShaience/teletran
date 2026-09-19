@@ -21,9 +21,9 @@ every known source as ready, disabled or unconfigured, in the CLI and as
   the Collector's unattended baseline rather than replace it: agent-generated
   ideas cluster near their starting point, so the baseline must not itself be
   agent-generated.
-- **A Collector-side relevance signal** on each candidate — moved to
-  `collector-candidate-provenance.md`, where the design is now agreed. The two
-  share a schema bump and should land together.
+- ~~A Collector-side relevance signal on each candidate~~ — shipped in Phase 10,
+  along with the schema 3 bump. `propose_candidates` should set
+  `provenance.origin` to `agent` and record the tool and query it used.
 - **The Product Brief proposes its own venues** — which sources, and which arXiv
   categories — approved at the same gate as the tags. Phase 8b made venues
   configurable; nothing yet proposes them. A disabled source stays visible with

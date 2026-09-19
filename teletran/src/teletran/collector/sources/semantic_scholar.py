@@ -17,7 +17,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from ...config import ProductConfig
-from ...models import Candidate
+from ...models import Candidate, Provenance
 from ...util import is_valid_entry_id
 from ..http import get_json
 
@@ -74,10 +74,11 @@ class SemanticScholarSource:
 
         now = datetime.now(timezone.utc)
         cutoff = (now - timedelta(days=window)).date().isoformat()
+        query = build_query(config)
         payload = get_json(
             SEMANTIC_SCHOLAR_BULK_URL,
             params={
-                "query": build_query(config),
+                "query": query,
                 "fields": FIELDS,
                 # An open-ended range: everything published since the cutoff.
                 "publicationDateOrYear": f"{cutoff}:",
@@ -89,13 +90,15 @@ class SemanticScholarSource:
         )
 
         candidates = []
-        for paper in (payload.get("data") or [])[:limit]:
-            candidate = self._to_candidate(paper, now)
+        for rank, paper in enumerate((payload.get("data") or [])[:limit], start=1):
+            candidate = self._to_candidate(paper, now, query, rank)
             if candidate is not None:
                 candidates.append(candidate)
         return candidates
 
-    def _to_candidate(self, paper: dict, now: datetime) -> Candidate | None:
+    def _to_candidate(
+        self, paper: dict, now: datetime, query: str, rank: int
+    ) -> Candidate | None:
         paper_id = str(paper.get("paperId") or "").strip()
         title = str(paper.get("title") or "").strip()
         if not paper_id or not title:
@@ -111,4 +114,12 @@ class SemanticScholarSource:
             first_seen_at=now,
             last_seen_at=now,
             summary=str(paper.get("abstract") or "").strip(),
+            provenance=Provenance(
+                source=self.name,
+                query=query,
+                rank=rank,
+                # No score is returned, so position in a relevance-ordered list is the
+                # only signal there is -- which is worth saying rather than leaving blank.
+                note="relevance order; rank is the only signal this source gives",
+            ),
         )

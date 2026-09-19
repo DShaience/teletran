@@ -11,7 +11,7 @@ import re
 from datetime import datetime, timezone
 
 from ...config import ProductConfig
-from ...models import Candidate
+from ...models import Candidate, Provenance
 from ..http import get_json
 
 HN_SEARCH_URL = "https://hn.algolia.com/api/v1/search_by_date"
@@ -48,7 +48,7 @@ class HackerNewsSource:
 
         now = datetime.now(timezone.utc)
         candidates = []
-        for hit in payload.get("hits", []):
+        for rank, hit in enumerate(payload.get("hits", []), start=1):
             object_id = hit.get("objectID")
             title = hit.get("title")
             if not object_id or not title:
@@ -63,6 +63,18 @@ class HackerNewsSource:
                     first_seen_at=now,
                     last_seen_at=now,
                     summary="",
+                    provenance=Provenance(
+                        source=self.name,
+                        query=query,
+                        rank=rank,
+                        # Points and comments measure attention, not fit: a front-page
+                        # story is popular, which is not the same as relevant here.
+                        signal={
+                            "points": float(hit.get("points") or 0),
+                            "comments": float(hit.get("num_comments") or 0),
+                        },
+                        note="newest first",
+                    ),
                 )
             )
         return candidates

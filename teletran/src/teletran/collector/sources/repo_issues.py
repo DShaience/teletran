@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import httpx
 
 from ...config import ProductConfig
-from ...models import Candidate
+from ...models import Candidate, Provenance
 from ..http import request
 
 GITHUB_ISSUES_URL_TEMPLATE = "https://api.github.com/repos/{repo}/issues"
@@ -61,7 +61,7 @@ class RepoIssuesSource:
 
         now = datetime.now(timezone.utc)
         candidates = []
-        for item in items:
+        for rank, item in enumerate(items, start=1):
             if "pull_request" in item:
                 continue  # the issues endpoint also returns PRs; we only want real issues.
 
@@ -74,6 +74,12 @@ class RepoIssuesSource:
                     first_seen_at=now,
                     last_seen_at=now,
                     summary=(item.get("body") or "")[:280],
+                    provenance=Provenance(
+                        source=self.name,
+                        query=f"open issues in {repo}, newest first",
+                        rank=rank,
+                        signal={"comments": float(item.get("comments") or 0)},
+                    ),
                 )
             )
         return candidates

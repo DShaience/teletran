@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from teletran import references
 from teletran.collector import http
 
 
@@ -15,3 +16,10 @@ def never_sleep_in_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setattr(http, "_sleep", lambda seconds: None)
     monkeypatch.setattr(http, "_last_request_at", {})
+
+
+@pytest.fixture(autouse=True)
+def no_network_reference_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reference verification probes real URLs. Tests that care patch this themselves;
+    everything else should neither wait for DNS nor depend on a network."""
+    monkeypatch.setattr(references, "_probe_url", lambda url: references.UNVERIFIED)

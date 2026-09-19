@@ -13,6 +13,7 @@ from mcp.server import MCPServer
 from .. import brief, git_ops
 from ..collector.run import run_collection_cycle
 from ..config import DEFAULT_CONFIG_FILENAME, apply_brief_fields, load_config
+from ..references import verify_references
 from ..ledger import list_entries, load_entry, save_entry
 from ..models import POCStatus, ScoreBreakdown, ScoreHistoryEntry, SelfCheck
 from ..rubric import SCORE_MAX, SCORE_MIN, out_of_range, passes_relevance_gate, weighted_total
@@ -168,6 +169,7 @@ def register(server: MCPServer, repo_root: Path) -> None:
         product_fit: str,
         impact_for_product: str,
         references: list[str],
+        scored_by: str = "",
     ) -> str:
         """Record the driving agent's rubric score for a candidate that hasn't reached
         the human gate yet (pending, dismissed, scored, or watching).
@@ -187,6 +189,14 @@ def register(server: MCPServer, repo_root: Path) -> None:
         Relevance is a gate, not just a term in the sum: below the configured
         relevance_threshold the candidate goes to the watch list
         (poc-mas://watch-list) instead of the ranked table.
+
+        Every reference is checked before the score is recorded. A URL that returns 404
+        or a repo path that doesn't exist REJECTS the score -- cite what you actually
+        read. A reference that can't be checked (no network, a server refusing
+        unauthenticated requests) is recorded as unverified rather than rejected.
+
+        scored_by is optional and self-reported: name the model or session, so a later
+        reader can see that eight scores came from one sitting.
         """
         entry, error = _load(candidate_id)
         if error:
@@ -246,11 +256,24 @@ def register(server: MCPServer, repo_root: Path) -> None:
             impact_for_product=impact_for_product.strip(),
             references=cited,
         )
+        statuses, failures = verify_references(repo_root, cited)
+        if failures:
+            # A fabricated citation is the exact failure the accountability finding is
+            # about, and it is checkable without a model -- so it stops the score rather
+            # than annotating it.
+            listed = "; ".join(failures)
+            return (
+                f"error: {len(failures)} reference(s) could not be found: {listed}. "
+                "Cite what you actually read: a URL that resolves, or a path in this repo."
+            )
+
         entry.score_history.append(
             ScoreHistoryEntry(
                 date=datetime.now(timezone.utc),
                 weights_used=dict(weights),
                 brief_version=approved_brief.brief_version,
+                scored_by=scored_by.strip() or None,
+                reference_check=statuses,
                 score=score,
             )
         )

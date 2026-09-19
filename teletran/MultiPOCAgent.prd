@@ -589,6 +589,10 @@ rather than implying otherwise.
 - `commit_ledger(note?)` — commit a triage pass once, at its end. Scoring,
   dismissing, greenlighting and rejecting are not commit points (§13.1), so
   without this their decisions wait for the next Collector run
+- `submit_score(...)` also takes an optional self-reported `scored_by`, and
+  verifies every cited reference before recording: a repo path that doesn't exist
+  or a URL answering 404 rejects the score; one that can't be checked is recorded
+  `unverified`
 - `report_outcome(id, status, evidence, summary, recommendation)`
 - `run_collector()` — same model-free scan the scheduled job runs, callable
   ad hoc

@@ -16,7 +16,7 @@ import os
 from datetime import datetime, timezone
 
 from ...config import ProductConfig
-from ...models import Candidate
+from ...models import Candidate, Provenance
 from ...util import is_valid_entry_id
 from ..http import get_json
 
@@ -102,13 +102,15 @@ class OpenAlexSource:
         )
 
         candidates = []
-        for work in payload.get("results", []):
-            candidate = self._to_candidate(work, now)
+        for rank, work in enumerate(payload.get("results", []), start=1):
+            candidate = self._to_candidate(work, now, query, rank)
             if candidate is not None:
                 candidates.append(candidate)
         return candidates
 
-    def _to_candidate(self, work: dict, now: datetime) -> Candidate | None:
+    def _to_candidate(
+        self, work: dict, now: datetime, query: str, rank: int
+    ) -> Candidate | None:
         # Ids look like https://openalex.org/W7125947814; the last segment is the id.
         work_id = str(work.get("id") or "").rstrip("/").rsplit("/", 1)[-1]
         title = str(work.get("display_name") or "").strip()
@@ -126,4 +128,13 @@ class OpenAlexSource:
             first_seen_at=now,
             last_seen_at=now,
             summary=reconstruct_abstract(work.get("abstract_inverted_index")),
+            provenance=Provenance(
+                source=self.name,
+                query=query,
+                rank=rank,
+                # Cosine similarity against the embedded query: the only source that
+                # returns a genuine relevance number rather than a popularity proxy.
+                signal={"relevance_score": float(work.get("relevance_score") or 0.0)},
+                note="semantic match, not keyword",
+            ),
         )

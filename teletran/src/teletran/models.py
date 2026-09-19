@@ -11,7 +11,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 
 class SchemaVersionError(Exception):
@@ -26,9 +26,11 @@ def ensure_schema_version_supported(version: int, source: str) -> None:
             f"{version}, this install understands up to {CURRENT_SCHEMA_VERSION}). "
             "Upgrade Teletran before reading it."
         )
-    # Version 2 only added optional fields and new statuses, so version-1 files load
-    # unchanged. A change that alters existing fields would need a migration here, keyed
-    # on the old version.
+    # Versions 2 and 3 only added optional fields and new statuses, so version-1 and
+    # version-2 files load unchanged. A version-2 entry simply has no provenance, which
+    # the ranked table reports as unknown rather than inventing: the query that found it
+    # is gone and cannot be reconstructed. A change that alters existing fields would
+    # need a migration here, keyed on the old version.
 
 
 class POCStatus(str, Enum):
@@ -48,6 +50,33 @@ class POCStatus(str, Enum):
     KILLED_EARLY = "killed-early"
 
 
+class Provenance(BaseModel):
+    """How a candidate came to be in the ledger -- the mechanical facts, recorded at
+    collection time.
+
+    The live trial's highest-severity finding: nothing separated what the Collector
+    actually found from what the driving agent inferred, so a human at the Gate could
+    not tell careful analysis from plausible-sounding numbers. This is the first half
+    of the answer. The second is that a score's references are verified.
+    """
+
+    source: str
+    """Which source produced it."""
+    query: str = ""
+    """The exact query sent. "Why was this surfaced" should have a checkable answer."""
+    rank: Optional[int] = None
+    """Position in that source's results, 1-based. For a source that returns results in
+    relevance order, rank *is* the signal."""
+    signal: dict[str, float] = Field(default_factory=dict)
+    """The source's own numbers, raw and never normalised -- a star count and a cosine
+    similarity are not comparable, and flattening them into one score would invent a
+    comparability that doesn't exist."""
+    note: str = ""
+    """Anything qualifying the find, e.g. which relaxation tier answered."""
+    origin: str = "collector"
+    """"collector" or "agent": whether the Collector found it or an agent proposed it."""
+
+
 class Candidate(BaseModel):
     """A raw, unscored item surfaced by the Collector (PRD §12.2)."""
 
@@ -57,6 +86,7 @@ class Candidate(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     summary: str = ""
+    provenance: Optional[Provenance] = None
 
 
 class ScoreBreakdown(BaseModel):
@@ -83,6 +113,14 @@ class ScoreHistoryEntry(BaseModel):
     brief_version: Optional[int] = None
     """The approved brief this score was grounded in. None for scores that predate the
     Product Brief, which count as stale (PRD §8.1)."""
+    scored_by: Optional[str] = None
+    """Self-reported by the driving agent, and unverifiable -- Teletran has no way to
+    know who called the tool. Stored anyway: "all eight scores, one session, forty
+    seconds" tells a human something real."""
+    reference_check: dict[str, str] = Field(default_factory=dict)
+    """Per reference: "ok" (it resolves or the file exists) or "unverified" (the check
+    itself couldn't run, e.g. no network). A reference that was positively *absent*
+    never reaches here -- it fails the score instead."""
     score: ScoreBreakdown
 
 
@@ -98,6 +136,9 @@ class LedgerEntry(BaseModel):
     """What the source said about this candidate (e.g. a repo description). Carried
     into the ledger so a human reviewing the ranked table sees the raw signal the
     Collector actually found, not just a title and a score the agent wrote."""
+    provenance: Optional[Provenance] = None
+    """How the Collector found it. None for entries collected before schema 3, which
+    the ranked table reports as unknown rather than guessing."""
     first_seen_at: datetime
     last_seen_at: datetime
     status: POCStatus = POCStatus.PENDING
