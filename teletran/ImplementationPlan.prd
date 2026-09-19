@@ -155,11 +155,14 @@ rewriting `poc-mas.yaml` — comes after its inputs are proven.
   but a quoted negative phrase (`-"face recognition"`) returns **zero results**
   — a bad negative syntax can silently empty a whole source, which the backstop
   can't recover — so only plain single words go into the HN query. arXiv's
-  documented `ANDNOT` couldn't be live-verified (the API rate-limited every
-  probe), so arXiv sends it but, if a query with exclusions comes back empty,
-  waits arXiv's requested three seconds and fetches once without them, leaving
-  exclusion to the backstop. Correct either way; the extra request only happens
-  when the excluding query returns nothing. *Demoable:* score a
+  documented `ANDNOT` couldn't be live-verified at the time (the API rate-limited
+  every probe), so arXiv sends it but, if a query with exclusions comes back
+  empty, waits arXiv's requested three seconds and fetches once without them,
+  leaving exclusion to the backstop. **Verified working on 2026-09-19**: excluding
+  a word present in every hit empties the result set, and excluding an unrelated
+  word changes nothing. The fallback stays anyway, because an empty result is
+  ambiguous — a quiet field and a silently-broken negative look identical — and
+  one extra request is cheaper than losing arXiv for a cycle. *Demoable:* score a
   low-relevance candidate and see it land on the watch list; dismiss one;
   collect with an exclusion and see matching results filtered out.
 - **7b — Repo profile.** `repo_profile.py` and `poc-mas://repo-profile`: tracked

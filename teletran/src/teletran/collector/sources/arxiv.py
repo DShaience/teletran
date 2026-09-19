@@ -51,10 +51,12 @@ class ArxivSource:
         )
         if candidates:
             return candidates
-        # ANDNOT is documented but has never been live-verified, and a bad negative
-        # syntax silently empties a source (as quoted phrases did on HN). Rather than
-        # lose arXiv, fetch once without exclusions; the Collector's post-fetch filter
-        # still drops anything that matches one.
+        # ANDNOT is verified working (2026-09-19: excluding a word present in every
+        # hit empties the result set, excluding an unrelated word changes nothing), so
+        # this fallback should now be rare. It stays because an empty result is
+        # ambiguous -- a genuinely quiet field looks identical to a bad negative
+        # silently emptying the source, as quoted phrases did on HN -- and one extra
+        # request is cheaper than losing arXiv for a cycle.
         time.sleep(RETRY_DELAY_SECONDS)
         return _query(search_terms, self.warnings)
 

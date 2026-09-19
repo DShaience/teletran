@@ -30,5 +30,6 @@ permanent record. This directory is a queue, not a history.
 | [`docs-mcp-registration-and-reconnect`](docs-mcp-registration-and-reconnect.md) | docs | small | The documented registration path silently fails in VS Code |
 | [`docs-companion-mcp-servers`](docs-companion-mcp-servers.md) | docs | tiny | Which other MCP servers pair well with Teletran |
 | [`mcp-symbol-outlines`](mcp-symbol-outlines.md) | mcp | medium | The repo profile can't say what the code contains |
+| [`project-prd-promises-vs-code`](project-prd-promises-vs-code.md) | project | small each | Specified but never built; each needs "build it or delete the promise" |
 | [`project-choose-a-license`](project-choose-a-license.md) | project | small | Blocks the repo ever going public |
 | [`mcp-second-opinion-sampling`](mcp-second-opinion-sampling.md) | mcp | medium | Deferred by decision — the file lists the triggers that should revive it |
