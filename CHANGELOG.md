@@ -29,9 +29,9 @@ first.
     fabricated citation is precisely the failure the finding is about, and it is
     checkable without a model. The distinction that matters is between "this isn't
     there" and "we couldn't check": a 404 is evidence, a DNS failure on a train is
-    not, so an unreachable URL is recorded  rather than failing —
+    not, so an unreachable URL is recorded `unverified` rather than failing —
     otherwise being offline would teach agents to cite nothing.
-  - **, self-reported and labelled as such. Teletran cannot know who
+  - *`scored_by`*, self-reported and labelled as such. Teletran cannot know who
     called the tool, but "eight scores, one session, forty seconds" tells a human
     something real.
   - Schema 3. Versions 1 and 2 load unchanged.
