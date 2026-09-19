@@ -10,10 +10,9 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 
-import httpx
-
 from ...config import ProductConfig
 from ...models import Candidate
+from ..http import get_json
 
 HN_SEARCH_URL = "https://hn.algolia.com/api/v1/search_by_date"
 MAX_DOMAIN_TAGS_PER_QUERY = 3
@@ -24,7 +23,11 @@ MAX_EXCLUSIONS_PER_QUERY = 5
 class HackerNewsSource:
     name = "web"
 
+    def __init__(self) -> None:
+        self.warnings: list[str] = []
+
     def fetch(self, config: ProductConfig) -> list[Candidate]:
+        self.warnings = []
         if not config.domain_tags:
             return []
 
@@ -39,9 +42,9 @@ class HackerNewsSource:
         query += "".join(f" -{word}" for word in plain_words[:MAX_EXCLUSIONS_PER_QUERY])
         params = {"query": query, "tags": "story", "hitsPerPage": MAX_RESULTS}
 
-        response = httpx.get(HN_SEARCH_URL, params=params, timeout=15.0)
-        response.raise_for_status()
-        payload = response.json()
+        payload = get_json(
+            HN_SEARCH_URL, params=params, warnings=self.warnings, label="Hacker News"
+        )
 
         now = datetime.now(timezone.utc)
         candidates = []

@@ -336,7 +336,7 @@ EMPTY_ATOM_FEED = '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www
 def test_arxiv_query_parenthesises_the_or_group_before_andnot(monkeypatch: pytest.MonkeyPatch) -> None:
     captured = {}
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None):
         # The empty feed makes arXiv retry without exclusions, so keep the first query.
         captured.setdefault("q", params["search_query"])
         return _FakeResponse(text=EMPTY_ATOM_FEED)
@@ -357,7 +357,7 @@ def test_arxiv_query_parenthesises_the_or_group_before_andnot(monkeypatch: pytes
 def test_arxiv_query_unchanged_without_exclusions(monkeypatch: pytest.MonkeyPatch) -> None:
     captured = {}
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None):
         captured["q"] = params["search_query"]
         return _FakeResponse(text=EMPTY_ATOM_FEED)
 
@@ -374,7 +374,7 @@ def test_hn_query_only_excludes_plain_single_words(monkeypatch: pytest.MonkeyPat
     post-fetch filter."""
     captured = {}
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None):
         captured["query"] = params["query"]
         return _FakeResponse({"hits": []})
 
