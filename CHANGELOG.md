@@ -5,6 +5,33 @@ that introduced it, referenced in parentheses). Focused on the big blocks —
 design docs and phase completions — not every individual commit. Newest
 first.
 
+## 2026-09-19 (Phase 11)
+
+- **Credentials belong to you, not to the repo.** Two kinds of configuration had
+  been conflated: what to watch (tags, exclusions, the brief — per repo, and
+  rightly committed) and how to reach the APIs (per person, per machine). Anyone
+  watching three repos from one install was copying the same token three times,
+  rotating it in three places, and keeping three secret files that only a
+  `.gitignore` rule stood between and disclosure.
+  - Credentials now resolve strongest-first: **a real environment variable**, then
+    **the repo's `.env`**, then **a per-user config**. CI and one-off exports
+    still win; a repo can still override when it genuinely needs a different
+    token; and the normal case — one personal key, every repo — is finally the
+    easy one.
+  - **`teletran configure`** prompts for what isn't set, hiding what you type so a
+    key never lands in shell history or a terminal buffer, and writes owner-only
+    where the platform honours that. It prints the file's path afterwards
+    precisely because Windows largely doesn't honour it: someone who cares can
+    lock the file down, and someone who doesn't should at least know where it is.
+  - **`teletran configure --show`** lists what is set, which layer it came from,
+    and what each unset credential would buy. That is the discoverability we
+    decided on when paid vendors were made opt-in, applied at the moment it's
+    relevant rather than buried in a README.
+  - **No credential is ever required**, and a test now asserts that exactly one
+    source can be blocked by a missing one — so a second would take a deliberate
+    decision rather than arriving quietly. That property is what keeps Teletran
+    installable and usable in a single sitting. (`3775c04`)
+
 ## 2026-09-19 (later still)
 
 - **Phase 10 — provenance, and citations that are checked.** The live trial's
