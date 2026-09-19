@@ -7,24 +7,28 @@ import time
 from datetime import datetime, timezone
 from xml.etree import ElementTree
 
-import httpx
-
 from ...config import ProductConfig
 from ...models import Candidate
+from ..http import request
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
 ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
 MAX_DOMAIN_TAGS_PER_QUERY = 3
 MAX_RESULTS = 10
 MAX_EXCLUSIONS_PER_QUERY = 5
-# arXiv asks API clients to leave three seconds between requests.
+# arXiv asks API clients to leave three seconds between requests, on one connection.
 RETRY_DELAY_SECONDS = 3.0
+MIN_INTERVAL_SECONDS = 3.0
 
 
 class ArxivSource:
     name = "arxiv"
 
+    def __init__(self) -> None:
+        self.warnings: list[str] = []
+
     def fetch(self, config: ProductConfig) -> list[Candidate]:
+        self.warnings = []
         if not config.domain_tags:
             return []
 
@@ -37,12 +41,13 @@ class ArxivSource:
             if term.strip()
         ]
         if not exclusions:
-            return _query(search_terms)
+            return _query(search_terms, self.warnings)
 
         # Parenthesised so the exclusions apply to the whole OR'd group, whatever
         # arXiv's operator precedence.
         candidates = _query(
-            f"({search_terms})" + "".join(f' ANDNOT all:"{term}"' for term in exclusions)
+            f"({search_terms})" + "".join(f' ANDNOT all:"{term}"' for term in exclusions),
+            self.warnings,
         )
         if candidates:
             return candidates
@@ -51,18 +56,23 @@ class ArxivSource:
         # lose arXiv, fetch once without exclusions; the Collector's post-fetch filter
         # still drops anything that matches one.
         time.sleep(RETRY_DELAY_SECONDS)
-        return _query(search_terms)
+        return _query(search_terms, self.warnings)
 
 
-def _query(search_query: str) -> list[Candidate]:
+def _query(search_query: str, warnings: list[str] | None = None) -> list[Candidate]:
     params = {
         "search_query": search_query,
         "sortBy": "submittedDate",
         "sortOrder": "descending",
         "max_results": MAX_RESULTS,
     }
-    response = httpx.get(ARXIV_API_URL, params=params, timeout=15.0)
-    response.raise_for_status()
+    response = request(
+        ARXIV_API_URL,
+        params=params,
+        min_interval=MIN_INTERVAL_SECONDS,
+        warnings=warnings,
+        label="arXiv",
+    )
     root = ElementTree.fromstring(response.text)
 
     now = datetime.now(timezone.utc)

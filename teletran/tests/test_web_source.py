@@ -6,8 +6,9 @@ from teletran.config import ProductConfig
 
 
 class _FakeResponse:
-    def __init__(self, payload) -> None:
+    def __init__(self, payload, status_code: int = 200) -> None:
         self._payload = payload
+        self.status_code = status_code
 
     def raise_for_status(self) -> None:
         pass
@@ -33,7 +34,7 @@ def test_fetch_maps_hn_hits_to_candidates(monkeypatch: pytest.MonkeyPatch) -> No
     }
     captured = {}
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None):
         captured["params"] = params
         return _FakeResponse(payload)
 

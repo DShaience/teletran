@@ -19,8 +19,9 @@ SAMPLE_ATOM_FEED = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 class _FakeResponse:
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, status_code: int = 200) -> None:
         self.text = text
+        self.status_code = status_code
 
     def raise_for_status(self) -> None:
         pass
@@ -29,7 +30,7 @@ class _FakeResponse:
 def test_fetch_parses_atom_feed_into_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
     captured = {}
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None):
         captured["params"] = params
         return _FakeResponse(SAMPLE_ATOM_FEED)
 
@@ -64,7 +65,7 @@ EXCLUDING_CONFIG = ProductConfig(
 def test_fetch_sends_exclusions_once_when_they_return_results(monkeypatch: pytest.MonkeyPatch) -> None:
     queries = []
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None):
         queries.append(params["search_query"])
         return _FakeResponse(SAMPLE_ATOM_FEED)
 
@@ -79,7 +80,7 @@ def test_fetch_retries_without_exclusions_when_they_empty_the_source(
 ) -> None:
     queries = []
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None):
         queries.append(params["search_query"])
         return _FakeResponse(EMPTY_ATOM_FEED if "ANDNOT" in params["search_query"] else SAMPLE_ATOM_FEED)
 
@@ -98,7 +99,7 @@ def test_fetch_retries_without_exclusions_when_they_empty_the_source(
 def test_fetch_does_not_retry_an_empty_result_without_exclusions(monkeypatch: pytest.MonkeyPatch) -> None:
     queries = []
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None):
         queries.append(params["search_query"])
         return _FakeResponse(EMPTY_ATOM_FEED)
 
