@@ -11,7 +11,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from ...config import ProductConfig
-from ...models import Candidate
+from ...models import Candidate, Provenance
 from ..http import request
 
 GITHUB_SEARCH_URL = "https://api.github.com/search/repositories"
@@ -135,11 +135,14 @@ class GitHubSource:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=recency_days)).date().isoformat()
 
         payload: dict = {}
+        used_query = ""
+        used_note = ""
         for qualifiers, relaxation in search_tiers(min_stars, recency_days, cutoff):
+            used_query = build_query(config, qualifiers)
             payload = request(
                 GITHUB_SEARCH_URL,
                 params={
-                    "q": build_query(config, qualifiers),
+                    "q": used_query,
                     "sort": "stars",
                     "order": "desc",
                     "per_page": 20,
@@ -151,6 +154,7 @@ class GitHubSource:
             if payload.get("items"):
                 if relaxation:
                     self.warnings.append(relaxation)
+                    used_note = "found only after relaxing the search"
                 break
 
         if payload.get("incomplete_results"):
@@ -163,7 +167,7 @@ class GitHubSource:
 
         now = datetime.now(timezone.utc)
         candidates = []
-        for item in payload.get("items", []):
+        for rank, item in enumerate(payload.get("items", []), start=1):
             full_name = item["full_name"]
             description = item.get("description") or ""
             candidates.append(
@@ -174,6 +178,16 @@ class GitHubSource:
                     first_seen_at=now,
                     last_seen_at=now,
                     summary=description,
+                    provenance=Provenance(
+                        source=self.name,
+                        query=used_query,
+                        rank=rank,
+                        # Stars are the traction the strict tier asks for, so the number
+                        # that decided whether this needed a relaxed search is worth
+                        # keeping next to the candidate it produced.
+                        signal={"stars": float(item.get("stargazers_count") or 0)},
+                        note=used_note,
+                    ),
                 )
             )
         return candidates

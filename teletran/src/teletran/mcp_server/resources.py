@@ -59,6 +59,19 @@ def register(server: MCPServer, repo_root: Path) -> None:
                     "sum alone would let high feasibility carry an irrelevant candidate "
                     "up the table."
                 ),
+                "provenance": (
+                    "Each candidate carries how the Collector found it: source, the exact "
+                    "query, its rank, and the source's own numbers, kept raw. These are "
+                    "NOT comparable across sources -- a star count and a cosine similarity "
+                    "measure different things -- and they do not affect ranking. They are "
+                    "there so a human can see what was mechanically found separately from "
+                    "what you inferred."
+                ),
+                "references_are_checked": (
+                    "Every reference you cite is verified before the score is recorded. A "
+                    "URL returning 404, or a repo path that doesn't exist, rejects the "
+                    "score outright. Cite what you actually read."
+                ),
                 "scale": {
                     "min": SCORE_MIN,
                     "max": SCORE_MAX,
@@ -128,6 +141,18 @@ def register(server: MCPServer, repo_root: Path) -> None:
         work worth monitoring, not acting on, and kept out of the ranked table."""
         return _scored_view(POCStatus.WATCHING)
 
+    def _provenance_view(entry: LedgerEntry) -> dict:
+        """How this candidate was found, or an honest admission that we no longer know."""
+        if entry.provenance is None:
+            return {
+                "status": "unknown",
+                "note": (
+                    "collected before Teletran recorded provenance; the query that found "
+                    "it is gone and can't be reconstructed"
+                ),
+            }
+        return {"status": "recorded", **entry.provenance.model_dump(mode="json")}
+
     def _scored_view(status: POCStatus) -> str:
         approved = latest_approved(repo_root)
         current = approved.brief_version if approved else None
@@ -140,6 +165,7 @@ def register(server: MCPServer, repo_root: Path) -> None:
             [
                 {
                     **e.model_dump(mode="json"),
+                    "provenance": _provenance_view(e),
                     "stale": is_stale(e, current),
                     "scored_against_brief": e.score_history[-1].brief_version if e.score_history else None,
                     "current_brief_version": current,

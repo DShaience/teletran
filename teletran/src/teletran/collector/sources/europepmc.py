@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from ...config import ProductConfig
-from ...models import Candidate
+from ...models import Candidate, Provenance
 from ...util import is_valid_entry_id
 from ..http import get_json
 
@@ -64,10 +64,11 @@ class EuropePMCSource:
 
         now = datetime.now(timezone.utc)
         cutoff = (now - timedelta(days=window)).date().isoformat()
+        query = build_query(config, cutoff, now.date().isoformat())
         payload = get_json(
             EUROPEPMC_SEARCH_URL,
             params={
-                "query": build_query(config, cutoff, now.date().isoformat()),
+                "query": query,
                 "format": "json",
                 "pageSize": limit,
                 # resultType=core carries abstractText; the lighter types return a title
@@ -79,13 +80,15 @@ class EuropePMCSource:
         )
 
         candidates = []
-        for record in payload.get("resultList", {}).get("result", []):
-            candidate = self._to_candidate(record, now)
+        for rank, record in enumerate(payload.get("resultList", {}).get("result", []), start=1):
+            candidate = self._to_candidate(record, now, query, rank)
             if candidate is not None:
                 candidates.append(candidate)
         return candidates
 
-    def _to_candidate(self, record: dict, now: datetime) -> Candidate | None:
+    def _to_candidate(
+        self, record: dict, now: datetime, query: str, rank: int
+    ) -> Candidate | None:
         raw_id = str(record.get("id") or "").strip()
         archive = str(record.get("source") or "MED").strip()
         if not raw_id:
@@ -103,4 +106,12 @@ class EuropePMCSource:
             first_seen_at=now,
             last_seen_at=now,
             summary=str(record.get("abstractText") or "").strip(),
+            provenance=Provenance(
+                source=self.name,
+                query=query,
+                rank=rank,
+                # Citations are a crude age-biased measure, useful only as the source's
+                # own number -- which is exactly what this field is for.
+                signal={"cited_by": float(record.get("citedByCount") or 0)},
+            ),
         )

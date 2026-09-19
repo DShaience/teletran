@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from xml.etree import ElementTree
 
 from ...config import ProductConfig
-from ...models import Candidate
+from ...models import Candidate, Provenance
 from ..http import request
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
@@ -79,7 +79,7 @@ def _query(search_query: str, warnings: list[str] | None = None) -> list[Candida
 
     now = datetime.now(timezone.utc)
     candidates = []
-    for entry in root.findall("atom:entry", ATOM_NS):
+    for rank, entry in enumerate(root.findall("atom:entry", ATOM_NS), start=1):
         link = entry.findtext("atom:id", default="", namespaces=ATOM_NS)
         arxiv_id = _short_id(link)
         title = _clean_whitespace(entry.findtext("atom:title", default="", namespaces=ATOM_NS))
@@ -96,6 +96,12 @@ def _query(search_query: str, warnings: list[str] | None = None) -> list[Candida
                 first_seen_at=now,
                 last_seen_at=now,
                 summary=summary,
+                provenance=Provenance(
+                    source="arxiv",
+                    query=search_query,
+                    rank=rank,
+                    note="newest first; recency, not relevance, decides this order",
+                ),
             )
         )
     return candidates

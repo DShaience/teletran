@@ -128,6 +128,7 @@ def run_collection_cycle(
                 summary=candidate.summary,
                 first_seen_at=candidate.first_seen_at,
                 last_seen_at=candidate.last_seen_at,
+                provenance=candidate.provenance,
                 status=POCStatus.PENDING,
             )
             save_entry(repo_root, entry)
