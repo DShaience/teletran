@@ -24,7 +24,9 @@ The loop:
 2. **Rank** — score each candidate on relevance, impact, feasibility, and how
    fast it could be validated.
 3. **Gate** — a human reviews the ranked list and greenlights what's worth
-   trying. Nothing gets built without this.
+   trying. Nothing gets built without this. Each candidate shows how it was
+   found — source, query, that source's own numbers — separately from what the
+   agent concluded, and a score citing something that doesn't exist is refused.
 4. **Build** — a scoped, budgeted attempt to find "signs of oil": the minimum
    evidence needed to know if the idea holds up, isolated in its own branch.
 5. **Report** — the outcome (pass, fail, or inconclusive) is kept as durable
@@ -41,7 +43,7 @@ structure and memory; your own agent supplies the intelligence.
 
 ## Status
 
-Working software, not yet published to PyPI. Phases 0-9 of the implementation
+Working software, not yet published to PyPI. Phases 0-10 of the implementation
 plan are complete: the Collector, the MCP server, the build/resume machinery,
 the Product Brief and its scoring gate, and seven sources — GitHub, arXiv, your
 repo's own issues, Hacker News, Europe PMC, OpenAlex and Semantic Scholar — so a

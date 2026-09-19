@@ -213,6 +213,20 @@ POC in its own git worktree on a `poc/<id>-<slug>` branch (or a directory
 copy if git isn't available) -- either way, the main working tree is never
 disturbed.
 
+Each candidate carries **provenance**: which source found it, the exact query,
+its rank, and that source's own numbers (GitHub's stars, OpenAlex's relevance
+score, whether GitHub had to relax its traction floor). These are kept raw and
+never normalised — a star count and a cosine similarity measure different things
+— and they never affect ranking. They exist so you can see what was mechanically
+found separately from what the agent inferred. Candidates collected before this
+existed say `provenance: unknown` rather than inventing an answer.
+
+**Every reference a score cites is checked.** A repo path that doesn't exist, or
+a URL the server answers 404 for, rejects the score outright. A reference that
+*can't* be checked — no network, or a server refusing unauthenticated requests —
+is recorded as `unverified` rather than rejected, because being offline shouldn't
+teach an agent to cite nothing.
+
 **Scoring is locked until you approve a Product Brief.** The agent first reads
 `poc-mas://repo-profile` (a map of your repo), explores what it points at, asks
 you about anything the repo doesn't make clear (`brief.interview`: `adaptive`,
@@ -268,7 +282,7 @@ rest.
 
 ## Status
 
-Phases 0-9 of the implementation plan are complete: data layer, all four
+Phases 0-10 of the implementation plan are complete: data layer, all four
 Collector sources, the MCP server, branch/build/resume machinery, a polish pass
 (schema-version checking, this README), fixes from the first live trial, and
 the Product Brief (repo profile, approval gate, relevance gate, grounded
@@ -276,4 +290,5 @@ scores, staleness and drift), and source hardening (GitHub's operator budget,
 source warnings, `.env` loading), and research sources (Europe PMC, OpenAlex,
 Semantic Scholar, a source registry and per-run source reporting), every source
 retrying rather than losing a cycle to one slow response, and the triage tools
-(`abandon_poc`, `commit_ledger`, thin-candidate reporting).
+(`abandon_poc`, `commit_ledger`, thin-candidate reporting), and candidate
+provenance with verified citations.
