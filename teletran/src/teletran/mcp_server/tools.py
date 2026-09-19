@@ -266,7 +266,7 @@ def register(server: MCPServer, repo_root: Path) -> None:
         save_entry(repo_root, entry)
         return (
             f"scored {candidate_id} against brief v{approved_brief.brief_version}: "
-            f"weighted_total={total:.2f} -> {placement}"
+            f"weighted_total={total:.2f} -> {placement}{_uncommitted_note()}"
         )
 
     @server.tool()
@@ -294,7 +294,40 @@ def register(server: MCPServer, repo_root: Path) -> None:
         if notes:
             entry.decision_reason = notes
         save_entry(repo_root, entry)
-        return f"greenlit {candidate_id}: isolation={mode} path={path}"
+        return f"greenlit {candidate_id}: isolation={mode} path={path}{_uncommitted_note()}"
+
+    def _uncommitted_note() -> str:
+        """Appended to every triage reply. The reminder is worth more at the moment a
+        decision is written than in a resource the agent may not read again."""
+        pending = len(git_ops.uncommitted_teletran_paths(repo_root))
+        if pending < 2:
+            return ""
+        return f" ({pending} ledger file(s) uncommitted -- call commit_ledger when done.)"
+
+    @server.tool()
+    def commit_ledger(note: str = "") -> str:
+        """Commit the triage decisions made this session.
+
+        Scoring, dismissing, greenlighting and rejecting all write ledger files but are
+        not commit points (PRD §13.1) -- one commit per action would make noisy history
+        and would trip the base-branch guard whenever triage runs from a feature branch.
+        Nothing is lost meanwhile, since the files are on disk and the next Collector run
+        commits them, but without a scheduled Collector a session's decisions can sit
+        uncommitted until someone switches branches and wonders what these changes are.
+        Call this once at the end of a triage pass.
+        """
+        pending = git_ops.uncommitted_teletran_paths(repo_root)
+        if not pending:
+            return "nothing to commit: no ledger changes since the last commit."
+
+        config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
+        summary = f"Triage: {len(pending)} ledger file(s) updated"
+        if note.strip():
+            summary += f" -- {note.strip()}"
+        commit_status = git_ops.commit_base_branch(
+            repo_root, summary, ["poc-results", DEFAULT_CONFIG_FILENAME], config.base_branch
+        )
+        return f"{len(pending)} file(s): {commit_status}"
 
     @server.tool()
     def abandon_poc(candidate_id: str, reason: str, discard_uncommitted: bool = False) -> str:
@@ -353,7 +386,7 @@ def register(server: MCPServer, repo_root: Path) -> None:
         entry.status = POCStatus.REJECTED
         entry.decision_reason = reason
         save_entry(repo_root, entry)
-        return f"rejected {candidate_id}: {reason}"
+        return f"rejected {candidate_id}: {reason}{_uncommitted_note()}"
 
     @server.tool()
     def dismiss(candidate_id: str, reason: str) -> str:
@@ -378,7 +411,7 @@ def register(server: MCPServer, repo_root: Path) -> None:
         entry.status = POCStatus.DISMISSED
         entry.decision_reason = reason.strip()
         save_entry(repo_root, entry)
-        return f"dismissed {candidate_id}: {reason.strip()}"
+        return f"dismissed {candidate_id}: {reason.strip()}{_uncommitted_note()}"
 
     @server.tool()
     def start_build_checkpoint(

@@ -109,6 +109,25 @@ def isolate_poc(repo_root: Path, poc_id: str, slug: str, base_branch: str) -> tu
     return "workspace", "", create_workspace_copy(repo_root, poc_id)
 
 
+def uncommitted_teletran_paths(repo_root: Path) -> list[str]:
+    """Teletran's own bookkeeping files that differ from HEAD.
+
+    Triage tools write ledger entries but aren't commit points (PRD §13.1), so a
+    session's decisions can sit on disk until something else commits them. Counting
+    them is what makes that visible rather than merely true.
+    """
+    if not is_git_repo(repo_root):
+        return []
+    result = _run_git(
+        repo_root,
+        ["status", "--porcelain", "--untracked-files=all", "--", "poc-results", "poc-mas.yaml"],
+        check=False,
+    )
+    if result.returncode != 0:
+        return []
+    return [line[3:].strip() for line in result.stdout.splitlines() if line.strip()]
+
+
 def current_branch(repo_root: Path) -> str:
     result = _run_git(repo_root, ["rev-parse", "--abbrev-ref", "HEAD"], check=False)
     return result.stdout.strip() if result.returncode == 0 else ""
