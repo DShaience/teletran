@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+
+import pytest
 from pathlib import Path
 
 from typer.testing import CliRunner
 
 from teletran.cli import app
-from teletran.env import ensure_env_ignored, load_repo_env, write_env_example
+from teletran.env import ensure_env_ignored, load_credentials, write_env_example
 
 runner = CliRunner()
 
@@ -16,15 +18,15 @@ runner = CliRunner()
 # --- .env loading ------------------------------------------------------------
 
 
-def test_load_repo_env_returns_names_and_sets_values(
+def test_loading_returns_names_and_sets_values(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / ".env").write_text("TELETRAN_TEST_KEY=abc123\nEMPTY_ONE=\n", encoding="utf-8")
     monkeypatch.delenv("TELETRAN_TEST_KEY", raising=False)
 
-    supplied = load_repo_env(tmp_path)
+    supplied = load_credentials(tmp_path)
 
-    assert supplied == ["TELETRAN_TEST_KEY"]  # the blank one isn't reported as supplied
+    assert supplied == {"TELETRAN_TEST_KEY": "repo .env"}  # the blank one isn't reported
     assert os.environ["TELETRAN_TEST_KEY"] == "abc123"
 
 
@@ -35,13 +37,16 @@ def test_the_real_environment_wins_over_the_file(
     (tmp_path / ".env").write_text("TELETRAN_TEST_KEY=from-file\n", encoding="utf-8")
     monkeypatch.setenv("TELETRAN_TEST_KEY", "from-shell")
 
-    load_repo_env(tmp_path)
+    load_credentials(tmp_path)
 
     assert os.environ["TELETRAN_TEST_KEY"] == "from-shell"
 
 
-def test_missing_env_file_is_a_no_op(tmp_path: Path) -> None:
-    assert load_repo_env(tmp_path) == []
+def test_missing_env_file_is_a_no_op(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APPDATA", str(tmp_path / "no-user-config"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "no-user-config"))
+
+    assert load_credentials(tmp_path) == {}
 
 
 # --- keeping .env out of git -------------------------------------------------
