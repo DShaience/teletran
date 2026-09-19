@@ -1,20 +1,36 @@
-"""Loading <repo_root>/.env, so token_env indirection works without exporting by hand.
+"""Where credentials live, and in what order they win.
 
 PRD §18: poc-mas.yaml holds only the *name* of an environment variable, never a value.
-That leaves the values to the shell, which means remembering to export them in every
-session. A .env file next to poc-mas.yaml is the conventional answer; this module loads
-it and nothing else reads secrets.
+Two different kinds of configuration were being conflated, though. What to watch --
+tags, exclusions, the brief -- is per repo and belongs in version control. How to reach
+the APIs is per person and per machine, and shouldn't be near the repo at all: someone
+watching three repos from one install was copying the same token three times and
+rotating it in three places.
+
+So credentials resolve in three layers, strongest first:
+
+1. A real environment variable. CI and one-off overrides always win.
+2. `<repo_root>/.env`, for when *this* repo genuinely needs a different token.
+3. The user config, for the normal case of a personal key used everywhere.
+
+Nothing here ever returns or logs a value -- only names, and where they came from.
 """
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
 ENV_FILENAME = ".env"
 ENV_EXAMPLE_FILENAME = ".env.example"
 
-ENV_EXAMPLE_TEMPLATE = """# Teletran secrets for this repo. Copy to .env and fill in what you have.
+ENV_EXAMPLE_TEMPLATE = """# Teletran secrets for THIS repo. Copy to .env and fill in what you have.
 # .env is gitignored; this template is not. Never put real values in here.
+#
+# For a key you use everywhere, prefer `teletran configure`: it stores one copy per
+# user, so rotating it is one edit rather than one per repo. This file is for the
+# case where this repo genuinely needs a different value -- it takes precedence.
 #
 # poc-mas.yaml stores only the NAME of a variable (sources.<name>.token_env),
 # never a value. Format: KEY=value, no quotes, no spaces around '='.
@@ -33,30 +49,6 @@ OPENALEX_API_KEY=
 # It IS sent to those services in the clear.
 TELETRAN_CONTACT_EMAIL=
 """
-
-
-def load_repo_env(repo_root: Path) -> list[str]:
-    """Load repo_root/.env into the environment and return the NAMES it supplied.
-
-    Never returns or logs a value. A variable already set in the real environment wins,
-    so CI and one-off overrides beat the file.
-    """
-    env_path = Path(repo_root) / ENV_FILENAME
-    if not env_path.exists():
-        return []
-
-    try:
-        from dotenv import dotenv_values, load_dotenv
-    except ImportError as exc:  # pragma: no cover - depends on the installed env
-        raise RuntimeError(
-            f"{env_path} exists but python-dotenv isn't installed, so its variables "
-            "can't be loaded. Reinstall Teletran (pip install -e <path>) to pick up "
-            "the dependency, or export the variables yourself."
-        ) from exc
-
-    supplied = [name for name, value in dotenv_values(env_path).items() if value]
-    load_dotenv(env_path, override=False)
-    return sorted(supplied)
 
 
 def ensure_env_ignored(repo_root: Path) -> bool:
@@ -88,3 +80,76 @@ def write_env_example(repo_root: Path) -> bool:
         return False
     example.write_text(ENV_EXAMPLE_TEMPLATE, encoding="utf-8")
     return True
+
+
+USER_CONFIG_FILENAME = "credentials.env"
+
+
+def user_config_dir() -> Path:
+    """Per-user config directory, following each platform's convention."""
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming")
+        return Path(base) / "teletran"
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    return (Path(xdg) if xdg else Path.home() / ".config") / "teletran"
+
+
+def user_config_path() -> Path:
+    return user_config_dir() / USER_CONFIG_FILENAME
+
+
+def load_credentials(repo_root: Path) -> dict[str, str]:
+    """Load both layers and return {NAME: where it came from}, never a value.
+
+    Loaded strongest-first with override=False throughout, so an earlier layer always
+    beats a later one and a real environment variable beats both.
+    """
+    origins: dict[str, str] = {}
+    for label, path in (("repo .env", Path(repo_root) / ENV_FILENAME), ("user config", user_config_path())):
+        if not path.exists():
+            continue
+        for name in _load_file(path):
+            # Whoever set it first wins, so the first layer to mention a name owns it.
+            origins.setdefault(name, label)
+    return origins
+
+
+def _load_file(path: Path) -> list[str]:
+    try:
+        from dotenv import dotenv_values, load_dotenv
+    except ImportError as exc:  # pragma: no cover - depends on the installed env
+        raise RuntimeError(
+            f"{path} exists but python-dotenv isn't installed, so its variables can't be "
+            "loaded. Reinstall Teletran (pip install -e <path>) to pick up the dependency, "
+            "or export the variables yourself."
+        ) from exc
+    supplied = [name for name, value in dotenv_values(path).items() if value]
+    load_dotenv(path, override=False)
+    return sorted(supplied)
+
+
+def write_user_credential(name: str, value: str) -> Path:
+    """Store one credential in the user config, replacing any previous value.
+
+    Written with owner-only permissions where the platform honours them. Windows
+    ignores chmod for practical purposes, which is why the command that calls this
+    prints the path: a user who cares can lock it down, and one who doesn't should at
+    least know where it is.
+    """
+    path = user_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    lines = []
+    if path.exists():
+        lines = [
+            line
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if not line.strip().startswith(f"{name}=")
+        ]
+    lines.append(f"{name}={value}")
+    path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+    try:
+        path.chmod(0o600)
+    except OSError:  # pragma: no cover - platform dependent
+        pass
+    return path

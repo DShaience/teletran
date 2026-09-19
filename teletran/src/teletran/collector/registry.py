@@ -67,6 +67,45 @@ REGISTRY: tuple[SourceInfo, ...] = (
 
 
 @dataclass(frozen=True)
+class CredentialInfo:
+    """A credential Teletran can use, and what setting it actually buys.
+
+    No credential is ever required: every source runs without one, or reports itself
+    unconfigured. That property is what keeps Teletran installable and usable in one
+    sitting, and it should survive every future source.
+    """
+
+    env: str
+    buys: str
+    secret: bool = True
+    blocks: str = ""
+    """The source that cannot run at all without this, if any."""
+
+
+CREDENTIALS: tuple[CredentialInfo, ...] = (
+    CredentialInfo(
+        "OPENALEX_API_KEY",
+        "the only source that needs a credential, and the one worth getting: it matches "
+        "on meaning rather than keywords, which is what a narrow research domain needs. "
+        "Free and self-serve at https://openalex.org",
+        blocks="openalex",
+    ),
+    CredentialInfo(
+        "GITHUB_TOKEN",
+        "raises GitHub search from 10 to 30 requests/min. Reading issues from a PRIVATE "
+        "repo needs the full 'repo' scope -- 'public_repo' is not enough",
+    ),
+    CredentialInfo(
+        "TELETRAN_CONTACT_EMAIL",
+        "not a secret: a contact address puts you in the polite pool of OpenAlex, "
+        "Crossref and NCBI -- higher limits, and a warning email before any block. It is "
+        "sent to those services in the clear",
+        secret=False,
+    ),
+)
+
+
+@dataclass(frozen=True)
 class SourceStatus:
     name: str
     state: State

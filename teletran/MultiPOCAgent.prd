@@ -618,6 +618,14 @@ rather than implying otherwise.
   `sources.github.token_env: GITHUB_TOKEN`), never the value itself. Collector
   runs (local shell, cron, or CI) read the actual token from the environment
   at runtime, so the config stays portable and safe to commit.
+- **Credentials resolve in three layers**, strongest first: a real environment
+  variable, then `<repo_root>/.env`, then a per-user config written by
+  `teletran configure`. What to watch is per repo and belongs in version control;
+  how to reach the APIs is per person and per machine, and one person watching
+  three repos should not be copying the same token three times. `configure`
+  prompts without echoing, so a key never reaches shell history, and lists what
+  each unset credential would buy. **No credential is ever required** — every
+  source runs without one or reports itself unconfigured.
 - **`.env` next to `poc-mas.yaml`.** Leaving every value to the shell means
   re-exporting keys in each new terminal, which is friction that pushes people
   toward pasting secrets into config instead. Teletran loads `<repo_root>/.env`

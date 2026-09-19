@@ -96,17 +96,27 @@ research domain needs. Everything else runs out of the box.
 
 When you do use one, `poc-mas.yaml` holds only the *name* of the environment
 variable to read it from (`sources.github.token_env: GITHUB_TOKEN`), never the
-value. Put the values in a `.env` file next to `poc-mas.yaml`; Teletran loads it
-on every `collect` and `serve`:
+value. The values themselves are yours, not the repo's, so the simplest way to
+set them is once per machine:
 
 ```
-GITHUB_TOKEN=...              # raises search from 10 to 30 requests/min
-TELETRAN_CONTACT_EMAIL=...    # optional, and not a secret -- see below
+teletran configure          # prompts, hiding what you type
+teletran configure --show   # what's set, where it came from, what's missing
 ```
 
-A variable already set in the real environment wins over the file, so a one-off
-export or a CI secret beats a stale checked-out `.env`. Teletran only ever
-prints the *names* it loaded, never the values.
+That writes to a per-user file (`%APPDATA%	eletran` on Windows,
+`~/.config/teletran` elsewhere), so one key serves every repo you watch and
+rotating it is one edit rather than three. Nothing is echoed, so a key never
+lands in shell history or a terminal buffer.
+
+Credentials resolve in three layers, strongest first:
+
+1. **A real environment variable** — CI and one-off overrides always win.
+2. **`<repo>/.env`** — for when *this* repo genuinely needs a different token.
+3. **The user config** — the normal home for a personal key.
+
+Teletran only ever prints the *names* it loaded and which layer they came from,
+never the values.
 
 Two details that cost people time:
 

@@ -262,6 +262,19 @@ rewriting `poc-mas.yaml` — comes after its inputs are proven.
   `scored_by` is stored and labelled self-reported. Schema 3; versions 1 and 2 load
   unchanged. *Demoable:* cite a file that doesn't exist and watch the score be
   refused; read a ranked row and see how the Collector found it.
+- **11 — Credentials per user.** Two kinds of configuration had been conflated:
+  what to watch (per repo, committed) and how to reach the APIs (per person, per
+  machine). Credentials now resolve strongest-first through a real environment
+  variable, the repo's `.env`, and a per-user config, so a one-off export still
+  wins and one personal key serves every repo. `teletran configure` prompts
+  without echoing — a key should never reach shell history — writes owner-only
+  where the platform honours it, and prints the path because Windows largely
+  doesn't. `configure --show` lists what is set, which layer it came from, and
+  what each unset credential would buy, which is discoverability at the moment it
+  matters rather than buried in a README. A test asserts that exactly one source
+  can be blocked by a missing credential, so a second one would take a deliberate
+  decision rather than arriving quietly. *Demoable:* set a key once, use it from
+  two different repos.
 
 ## 4. Testing Strategy
 
