@@ -21,12 +21,9 @@ every known source as ready, disabled or unconfigured, in the CLI and as
   the Collector's unattended baseline rather than replace it: agent-generated
   ideas cluster near their starting point, so the baseline must not itself be
   agent-generated.
-- **A Collector-side relevance signal** stored on each candidate — OpenAlex
-  returns a `relevance_score`, GitHub a star count, and which tier of the
-  relaxation ladder answered is itself a signal. Storing it separately from the
-  agent's inferred score is the structural answer to the trial's accountability
-  finding: the ledger should distinguish what was found mechanically from what an
-  agent concluded. Needs a schema bump.
+- **A Collector-side relevance signal** on each candidate — moved to
+  `collector-candidate-provenance.md`, where the design is now agreed. The two
+  share a schema bump and should land together.
 - **The Product Brief proposes its own venues** — which sources, and which arXiv
   categories — approved at the same gate as the tags. Phase 8b made venues
   configurable; nothing yet proposes them. A disabled source stays visible with

@@ -22,6 +22,7 @@ permanent record. This directory is a queue, not a history.
 | Item | Area | Size | Why it's here |
 |---|---|---|---|
 | [`collector-sourcing-expansion`](collector-sourcing-expansion.md) | collector | medium | Partly shipped in 8b; agent-proposed candidates and brief-chosen venues remain |
+| [`collector-candidate-provenance`](collector-candidate-provenance.md) | collector | medium | The Gate can't tell careful analysis from plausible numbers; design agreed |
 | [`cli-per-user-credential-config`](cli-per-user-credential-config.md) | cli | medium | Tokens are per repo today; they're per person. Worth doing before the new sources |
 | [`mcp-abandon-poc`](mcp-abandon-poc.md) | mcp | small | Nothing reverses a `greenlight` |
 | [`mcp-commit-ledger-for-triage`](mcp-commit-ledger-for-triage.md) | mcp | small | Triage decisions can sit uncommitted indefinitely |
@@ -30,3 +31,4 @@ permanent record. This directory is a queue, not a history.
 | [`docs-companion-mcp-servers`](docs-companion-mcp-servers.md) | docs | tiny | Which other MCP servers pair well with Teletran |
 | [`mcp-symbol-outlines`](mcp-symbol-outlines.md) | mcp | medium | The repo profile can't say what the code contains |
 | [`project-choose-a-license`](project-choose-a-license.md) | project | small | Blocks the repo ever going public |
+| [`mcp-second-opinion-sampling`](mcp-second-opinion-sampling.md) | mcp | medium | Deferred by decision — the file lists the triggers that should revive it |
