@@ -35,6 +35,12 @@ class SourceConfig(BaseModel):
     has no 25-star repos, so the default starves exactly the products Teletran is for."""
     recency_days: Optional[int] = None
     """How far back a source looks for new work."""
+    min_summary_chars: Optional[int] = None
+    """Drop candidates whose summary is shorter than this. Off by default, because the
+    right threshold differs by venue: a GitHub repo with no description can't be scored
+    at all, while a paper's title is informative even when its abstract is missing.
+    Candidates with no summary are always *counted* and reported, filtered only on
+    request -- a silent drop is how a promising early-stage project disappears."""
     max_results: Optional[int] = None
     """Cap on candidates per run. The first run against a fresh ledger backfills a whole
     window and can return a hundred candidates across all sources; later runs only see
