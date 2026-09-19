@@ -5,6 +5,40 @@ that introduced it, referenced in parentheses). Focused on the big blocks —
 design docs and phase completions — not every individual commit. Newest
 first.
 
+## 2026-09-19 (later still)
+
+- **Phase 10 — provenance, and citations that are checked.** The live trial's
+  highest-severity finding was that nothing in the ledger separated what the
+  Collector mechanically found from what the driving agent inferred: the ranked
+  table looked identical whether it reflected careful analysis or an agent
+  producing plausible numbers in four seconds. That undermines the Gate, which is
+  the human review the rest of the architecture rests on.
+  - *Provenance.* Each candidate now records which source found it, the exact
+    query, its rank in that source's results, and the source's own numbers —
+    GitHub's stars and whether the traction floor had to be relaxed, OpenAlex's
+    relevance score, Semantic Scholar's admission that rank is the only signal it
+    gives, arXiv's that its order is recency rather than relevance. Signals stay
+    **raw and per-source**: a star count and a cosine similarity measure different
+    things, and flattening them into one number would invent a comparability that
+    doesn't exist. None of it affects ranking — the moment Teletran sorts on its
+    own signal, Teletran has an opinion, and it is supposed to have none. Entries
+    collected earlier report provenance *unknown* rather than being backfilled
+    from a query that no longer exists.
+  - *Citations are verified, and this half has teeth.* A cited repo path that
+    doesn't exist, or a URL the server answers 404 for, **rejects the score**. A
+    fabricated citation is precisely the failure the finding is about, and it is
+    checkable without a model. The distinction that matters is between "this isn't
+    there" and "we couldn't check": a 404 is evidence, a DNS failure on a train is
+    not, so an unreachable URL is recorded  rather than failing —
+    otherwise being offline would teach agents to cite nothing.
+  - **, self-reported and labelled as such. Teletran cannot know who
+    called the tool, but "eight scores, one session, forty seconds" tells a human
+    something real.
+  - Schema 3. Versions 1 and 2 load unchanged.
+  - Verified live across five sources, including OpenAlex returning a 0.91
+    relevance score and GitHub recording that it had to drop its star floor to
+    find anything at all. (`9ed8ef9`)
+
 ## 2026-09-19 (later)
 
 - **Phase 9 — triage tools.** Three gaps the live trial found, all on the path
