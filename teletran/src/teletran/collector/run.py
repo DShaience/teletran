@@ -23,6 +23,8 @@ class CollectionResult:
         self.duplicates = 0
         self.skipped = 0
         self.excluded = 0
+        self.thin = 0
+        self.no_summary = 0
         self.errors: list[str] = []
         self.warnings: list[str] = []
         self.source_status: list[SourceStatus] = []
@@ -31,7 +33,8 @@ class CollectionResult:
         return (
             f"CollectionResult(fetched={self.fetched}, new={self.new}, "
             f"duplicates={self.duplicates}, skipped={self.skipped}, "
-            f"excluded={self.excluded}, errors={len(self.errors)}, "
+            f"excluded={self.excluded}, thin={self.thin}, "
+            f"errors={len(self.errors)}, "
             f"warnings={len(self.warnings)})"
         )
 
@@ -82,6 +85,22 @@ def run_collection_cycle(
                 _append_log(log_path, message)
                 continue
 
+            summary_length = len((candidate.summary or "").strip())
+            if summary_length == 0:
+                # Always counted, never silently dropped: a bare repo name is hard to
+                # score, but a brand-new project with no description yet is exactly the
+                # early work Teletran is meant to catch.
+                result.no_summary += 1
+            threshold = _min_summary_chars(config, source.name)
+            if threshold and summary_length < threshold:
+                result.thin += 1
+                _append_log(
+                    log_path,
+                    f"{now.isoformat()} THIN source={source.name} id={candidate.id} "
+                    f"summary={summary_length} chars < {threshold}",
+                )
+                continue
+
             matched = _matched_exclusion(candidate, config.exclusions)
             if matched is not None:
                 # Backstop for the sources' query-level negative terms, whose syntax
@@ -118,7 +137,8 @@ def run_collection_cycle(
     summary = (
         f"{now.isoformat()} collect: fetched={result.fetched} new={result.new} "
         f"duplicates={result.duplicates} skipped={result.skipped} "
-        f"excluded={result.excluded} errors={len(result.errors)} "
+        f"excluded={result.excluded} thin={result.thin} "
+        f"errors={len(result.errors)} "
         f"warnings={len(result.warnings)}"
     )
     _append_log(log_path, summary)
@@ -140,6 +160,13 @@ def run_collection_cycle(
 def _append_log(log_path: Path, message: str) -> None:
     with log_path.open("a", encoding="utf-8") as f:
         f.write(message + "\n")
+
+
+def _min_summary_chars(config: ProductConfig, source_name: str) -> int:
+    source_config = config.sources.get(source_name)
+    if source_config is None or source_config.min_summary_chars is None:
+        return 0
+    return max(source_config.min_summary_chars, 0)
 
 
 def _matched_exclusion(candidate: Candidate, exclusions: list[str]) -> str | None:

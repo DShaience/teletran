@@ -583,6 +583,12 @@ rather than implying otherwise.
   data_handling_note, deviation?})` — resume-state bookkeeping plus the
   introspection self-report from §14; the agent does the actual coding with
   its own tools
+- `abandon_poc(id, reason, discard_uncommitted?)` — stop work on a greenlit POC:
+  removes its worktree, **keeps its branch** (§13), and refuses while uncommitted
+  work exists in it, since that work exists nowhere else
+- `commit_ledger(note?)` — commit a triage pass once, at its end. Scoring,
+  dismissing, greenlighting and rejecting are not commit points (§13.1), so
+  without this their decisions wait for the next Collector run
 - `report_outcome(id, status, evidence, summary, recommendation)`
 - `run_collector()` — same model-free scan the scheduled job runs, callable
   ad hoc

@@ -85,9 +85,14 @@ def collect(
     typer.echo(
         f"Collected: fetched={result.fetched} new={result.new} "
         f"duplicates={result.duplicates} skipped={result.skipped} "
-        f"excluded={result.excluded} errors={len(result.errors)} "
-        f"warnings={len(result.warnings)}"
+        f"excluded={result.excluded} thin={result.thin} "
+        f"errors={len(result.errors)} warnings={len(result.warnings)}"
     )
+    if result.no_summary:
+        typer.echo(
+            f"  i {result.no_summary} candidate(s) arrived with no description. Set "
+            "sources.<name>.min_summary_chars to drop them."
+        )
     for error in result.errors:
         typer.echo(f"  ! {error}")
     for warning in result.warnings:

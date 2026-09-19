@@ -24,8 +24,70 @@ def create_poc_branch(repo_root: Path, poc_id: str, slug: str, base_branch: str)
     (or whoever else has it open). Returns (branch_name, worktree_path)."""
     branch_name = f"poc/{poc_id}-{slug}"
     worktree_path = repo_root / ".teletran" / "worktrees" / poc_id
+    # Idempotent: re-greenlighting a candidate whose worktree still exists should
+    # reattach to it, not hard-fail on "already exists". Abandoning removes the
+    # worktree but keeps the branch, so the branch alone may survive from last time.
+    if worktree_path.exists():
+        return branch_name, worktree_path
+    if branch_exists(repo_root, branch_name):
+        _run_git(repo_root, ["worktree", "add", str(worktree_path), branch_name])
+        return branch_name, worktree_path
     _run_git(repo_root, ["worktree", "add", "-b", branch_name, str(worktree_path), base_branch])
     return branch_name, worktree_path
+
+
+def branch_exists(repo_root: Path, branch_name: str) -> bool:
+    result = _run_git(
+        repo_root, ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch_name}"], check=False
+    )
+    return result.returncode == 0
+
+
+def uncommitted_paths(worktree_path: Path) -> list[str]:
+    """What would be lost if this worktree were removed right now."""
+    result = _run_git(worktree_path, ["status", "--porcelain"], check=False)
+    if result.returncode != 0:
+        return []
+    return [line[3:].strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def remove_poc_isolation(
+    repo_root: Path, isolation_mode: str, isolation_path: Path, discard_uncommitted: bool = False
+) -> str:
+    """Remove a POC's workspace, and never its branch.
+
+    PRD §13: the code may be worth something later and a branch costs nothing, so
+    abandoning reclaims the working directory only. Uncommitted work is different --
+    it exists nowhere else -- so removal refuses until it's committed onto the branch
+    that survives, or explicitly discarded.
+    """
+    if isolation_mode == "workspace":
+        # A workspace copy has no branch behind it, so everything in it is unrecoverable.
+        if not discard_uncommitted:
+            raise ValueError(
+                f"{isolation_path} is a workspace copy, not a git worktree, so nothing in "
+                "it is recoverable once removed. Pass discard_uncommitted=true to delete it."
+            )
+        shutil.rmtree(isolation_path, ignore_errors=True)
+        return f"deleted workspace copy at {isolation_path}"
+
+    if not isolation_path.exists():
+        return "no worktree to remove"
+
+    pending = uncommitted_paths(isolation_path)
+    if pending and not discard_uncommitted:
+        preview = ", ".join(pending[:5]) + ("..." if len(pending) > 5 else "")
+        raise ValueError(
+            f"{len(pending)} uncommitted change(s) in {isolation_path}: {preview}. Commit them "
+            "onto the POC branch (which is kept) before abandoning, or pass "
+            "discard_uncommitted=true to throw them away."
+        )
+
+    args = ["worktree", "remove", str(isolation_path)]
+    if discard_uncommitted:
+        args.append("--force")
+    _run_git(repo_root, args)
+    return f"removed worktree at {isolation_path}; the branch is kept"
 
 
 def create_workspace_copy(repo_root: Path, poc_id: str) -> Path:
@@ -45,6 +107,25 @@ def isolate_poc(repo_root: Path, poc_id: str, slug: str, base_branch: str) -> tu
         branch_name, path = create_poc_branch(repo_root, poc_id, slug, base_branch)
         return "branch", branch_name, path
     return "workspace", "", create_workspace_copy(repo_root, poc_id)
+
+
+def uncommitted_teletran_paths(repo_root: Path) -> list[str]:
+    """Teletran's own bookkeeping files that differ from HEAD.
+
+    Triage tools write ledger entries but aren't commit points (PRD §13.1), so a
+    session's decisions can sit on disk until something else commits them. Counting
+    them is what makes that visible rather than merely true.
+    """
+    if not is_git_repo(repo_root):
+        return []
+    result = _run_git(
+        repo_root,
+        ["status", "--porcelain", "--untracked-files=all", "--", "poc-results", "poc-mas.yaml"],
+        check=False,
+    )
+    if result.returncode != 0:
+        return []
+    return [line[3:].strip() for line in result.stdout.splitlines() if line.strip()]
 
 
 def current_branch(repo_root: Path) -> str:
