@@ -5,6 +5,26 @@ that introduced it, referenced in parentheses). Focused on the big blocks —
 design docs and phase completions — not every individual commit. Newest
 first.
 
+## 2026-09-19
+
+- **Correction to yesterday's entry: the retry item was not closed.** Phase 8b
+  said every source had gained pacing and one retry. Four of seven had. arXiv,
+  Hacker News and `repo_issues` were never migrated and still called `httpx`
+  directly with a bare timeout — arXiv being the source that timed out in all
+  three live trial rounds, so the one that most needed the retry was the one that
+  didn't get it. All three now use the shared layer, and arXiv gets the
+  three-second pacing its terms of use ask for outside its own fallback.
+- **A test that stops it drifting again.** Every network source is now checked,
+  parametrised, for two things: a timeout is retried rather than losing the
+  cycle, and the retry is reported as a warning. A new source will fail these
+  until it uses the shared layer.
+- **`repo_issues` explains its 404 instead of repeating GitHub's.** GitHub answers
+  404 rather than 403 for a repo it can't see, so an authentication problem reads
+  as a typo; the trial hit this every round. The message names the repo, says it
+  may be private, mentions `token_env` only when none is configured, and states
+  the trap outright: a private repo's issues need a token with the full `repo`
+  scope, and `public_repo` is not enough. (`aea651d`)
+
 ## 2026-09-18 (later)
 
 - **Phase 8b — research sources.** The beta tester's candidates had been
