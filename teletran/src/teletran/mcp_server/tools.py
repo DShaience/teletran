@@ -297,6 +297,52 @@ def register(server: MCPServer, repo_root: Path) -> None:
         return f"greenlit {candidate_id}: isolation={mode} path={path}"
 
     @server.tool()
+    def abandon_poc(candidate_id: str, reason: str, discard_uncommitted: bool = False) -> str:
+        """Stop work on a greenlit POC: removes its worktree, keeps its branch.
+
+        Abandoning mid-flight is the expected outcome of a cheap experiment, not a
+        failure -- but until now the only way back was a manual `git worktree remove`
+        outside any tool Teletran exposes.
+        """
+        entry, error = _load(candidate_id)
+        if error:
+            return error
+
+        live = (POCStatus.GREENLIT, POCStatus.IN_PROGRESS, POCStatus.NEEDS_ATTENTION)
+        if entry.status not in live:
+            return (
+                f"error: {candidate_id} is {entry.status.value}, and only a POC that is "
+                f"{', '.join(status.value for status in live)} can be abandoned."
+            )
+        if not reason.strip():
+            return "error: a reason is required -- it is what a later reader has to go on."
+
+        note = "no isolation recorded"
+        if entry.isolation_path:
+            try:
+                note = git_ops.remove_poc_isolation(
+                    repo_root,
+                    entry.isolation_mode or "branch",
+                    Path(entry.isolation_path),
+                    discard_uncommitted=discard_uncommitted,
+                )
+            except ValueError as exc:
+                # Refusing is the point: uncommitted work exists nowhere else.
+                return f"error: {exc}"
+            except Exception as exc:  # noqa: BLE001 -- surface as a tool error, don't crash.
+                return f"error: could not remove isolation for {candidate_id!r}: {exc}"
+
+        kept = entry.branch
+        entry.status = POCStatus.KILLED_EARLY
+        entry.decision_reason = reason
+        entry.isolation_path = None
+        entry.isolation_mode = None
+        save_entry(repo_root, entry)
+
+        branch_note = f" Branch {kept} is kept." if kept else ""
+        return f"abandoned {candidate_id}: {note}.{branch_note}"
+
+    @server.tool()
     def reject(candidate_id: str, reason: str) -> str:
         """Reject a candidate with a reason. The Analyst checks decision_reason via
         poc-mas://ledger before ever re-suggesting the same idea (PRD §12.4)."""
