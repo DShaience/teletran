@@ -241,10 +241,11 @@ rest.
 
 ## Status
 
-Phases 0-8b of the implementation plan are complete: data layer, all four
+Phases 0-8c of the implementation plan are complete: data layer, all four
 Collector sources, the MCP server, branch/build/resume machinery, a polish pass
 (schema-version checking, this README), fixes from the first live trial, and
 the Product Brief (repo profile, approval gate, relevance gate, grounded
 scores, staleness and drift), and source hardening (GitHub's operator budget,
 source warnings, `.env` loading), and research sources (Europe PMC, OpenAlex,
-Semantic Scholar, a source registry and per-run source reporting).
+Semantic Scholar, a source registry and per-run source reporting), every source
+retrying rather than losing a cycle to one slow response.

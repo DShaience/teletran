@@ -220,6 +220,17 @@ rewriting `poc-mas.yaml` — comes after its inputs are proven.
   Retry-After. *Demoable:* the tester's own domain tags, which returned zero
   candidates, return eighty-five across five sources, most carrying a full
   abstract.
+- **8c — Retry coverage.** 8b's shared HTTP layer reached four sources of seven;
+  arXiv, Hacker News and `repo_issues` still called `httpx` directly with a bare
+  timeout, which meant the source that timed out in all three trial rounds was
+  the one that never got the retry. All three migrated, arXiv gaining the
+  three-second pacing its terms ask for outside its own fallback. A parametrised
+  test now asserts, for every network source, that a timeout is retried and that
+  the retry is reported — so the next source added fails until it uses the shared
+  layer. `repo_issues` also explains its 404 rather than repeating GitHub's,
+  which answers 404 for a repo it can't see and so makes an auth problem read as
+  a typo. *Demoable:* kill the network mid-run and watch a source limp rather
+  than vanish.
 
 ## 4. Testing Strategy
 
