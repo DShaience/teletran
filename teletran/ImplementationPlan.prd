@@ -234,6 +234,20 @@ rewriting `poc-mas.yaml` — comes after its inputs are proven.
   which answers 404 for a repo it can't see and so makes an auth problem read as
   a typo. *Demoable:* kill the network mid-run and watch a source limp rather
   than vanish.
+- **9 — Triage tools.** Three gaps the live trial found, all on the path the next
+  round has to walk. `abandon_poc` reverses a greenlight: it removes the worktree,
+  keeps the branch (PRD §13), and refuses while uncommitted work sits in it, since
+  the branch survives and can hold that work but a deleted worktree can't.
+  `create_poc_branch` becomes idempotent, so re-greenlighting reattaches instead
+  of hard-failing on "already exists". `commit_ledger` commits a triage pass once
+  at its end, through the same base-branch guard as every other commit point, with
+  a reminder appearing in the triage tools' own replies rather than in the ranked
+  table — reshaping the most-read resource mid-trial would break the driving
+  agent. And candidates arriving with no description are now counted on every run
+  and dropped only when a per-source `min_summary_chars` says so, because a
+  brand-new project with no description yet is exactly the early work Teletran
+  exists to catch. *Demoable:* greenlight, abandon, re-greenlight; then triage a
+  batch and commit it in one call.
 
 ## 4. Testing Strategy
 

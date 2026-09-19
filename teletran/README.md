@@ -144,6 +144,26 @@ Sources:
     research domain, where keyword search returns only generic work
 ```
 
+## Stopping and tidying up
+
+Abandoning a POC mid-flight is the expected outcome of a cheap experiment, not a
+failure, so it's a first-class action:
+
+```
+abandon_poc(candidate_id, reason)
+```
+
+It removes the worktree and **keeps the branch** — the code may be worth
+something later and a branch costs nothing. It refuses if the worktree holds
+uncommitted changes, naming them, since that work exists nowhere else; commit
+them onto the branch that survives, or pass `discard_uncommitted` to throw them
+away. Re-greenlighting afterwards reattaches to the same branch.
+
+Triage decisions (scoring, dismissing, greenlighting, rejecting) write to disk
+but are not commit points, so call `commit_ledger` once at the end of a pass.
+Without a scheduled Collector, decisions otherwise sit uncommitted until someone
+switches branches and wonders what these changes are.
+
 ## Choosing venues
 
 Where Teletran looks decides what it can find. A product whose field publishes in
@@ -159,7 +179,14 @@ sources:
     recency_days: 365
   europepmc:
     max_results: 10       # the first run backfills a whole window
+  github:
+    min_summary_chars: 1  # a repo with no description can't be scored
 ```
+
+Every run reports how many candidates arrived with no description at all.
+Dropping them is opt-in and per source on purpose: a bare repo name can't be
+scored, while a paper's title still carries meaning when its abstract is missing
+— and OpenAlex has no abstract for roughly half its recent records.
 
 `min_stars` deserves a note. GitHub's default asks for repos created recently
 *and* already carrying 25 stars, which is right for a busy field and starves a
@@ -179,8 +206,8 @@ MCP-capable agent (e.g. Claude Code) at this command to drive the actual
 loop: it reads `poc-mas://candidates/pending`, `poc-mas://ledger`,
 `poc-mas://rubric`, and `poc-mas://config`/`context-docs` to reason, then
 calls `submit_score`, `dismiss`, `greenlight`, `reject`,
-`start_build_checkpoint`, and `report_outcome` to record what it decided and
-did. Candidates scored below `relevance_threshold` go to `poc-mas://watch-list`
+`start_build_checkpoint`, `report_outcome`, `abandon_poc` and `commit_ledger` to
+record what it decided and did. Candidates scored below `relevance_threshold` go to `poc-mas://watch-list`
 instead of the ranked table. `greenlight` isolates the
 POC in its own git worktree on a `poc/<id>-<slug>` branch (or a directory
 copy if git isn't available) -- either way, the main working tree is never
@@ -241,11 +268,12 @@ rest.
 
 ## Status
 
-Phases 0-8c of the implementation plan are complete: data layer, all four
+Phases 0-9 of the implementation plan are complete: data layer, all four
 Collector sources, the MCP server, branch/build/resume machinery, a polish pass
 (schema-version checking, this README), fixes from the first live trial, and
 the Product Brief (repo profile, approval gate, relevance gate, grounded
 scores, staleness and drift), and source hardening (GitHub's operator budget,
 source warnings, `.env` loading), and research sources (Europe PMC, OpenAlex,
 Semantic Scholar, a source registry and per-run source reporting), every source
-retrying rather than losing a cycle to one slow response.
+retrying rather than losing a cycle to one slow response, and the triage tools
+(`abandon_poc`, `commit_ledger`, thin-candidate reporting).
