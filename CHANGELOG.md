@@ -5,6 +5,48 @@ that introduced it, referenced in parentheses). Focused on the big blocks —
 design docs and phase completions — not every individual commit. Newest
 first.
 
+## 2026-09-19 (later)
+
+- **Phase 9 — triage tools.** Three gaps the live trial found, all on the path
+  the next round has to walk.
+  - *Nothing reversed a greenlight.* Once a POC was isolated, its worktree and
+    branch existed and its ledger entry stayed `greenlit` forever unless a human
+    ran `git worktree remove` by hand, outside any tool Teletran exposes — flagged
+    in the very first trial read as "likely to come up often once real POCs get
+    abandoned". `abandon_poc` removes the worktree and **keeps the branch**, since
+    the code may be worth something later and a branch costs nothing. It refuses
+    while uncommitted changes sit in the worktree, naming them: that work exists
+    nowhere else, and the surviving branch is exactly where it should go first.
+    A workspace copy always needs the explicit discard, having no branch behind
+    it. `create_poc_branch` is now idempotent, so re-greenlighting reattaches
+    instead of failing on "already exists".
+  - *Triage decisions stayed uncommitted.* Scoring, dismissing, greenlighting and
+    rejecting write ledger files but are not commit points (PRD §13.1), so without
+    a scheduled Collector a session's decisions sat on disk until someone switched
+    branches and wondered what the changes were. `commit_ledger` commits a pass
+    once, at its end, through the same base-branch guard as every other commit
+    point. The reminder appears in the triage tools' own replies rather than in
+    the ranked table: that resource is a JSON array, and wrapping it in an object
+    would break the driving agent mid-trial.
+  - *Candidates with nothing to read.* Every run now reports how many arrived with
+    no description. Dropping them takes an explicit per-source
+    `min_summary_chars`, and per-source is the point — a GitHub repo with no
+    description can't be scored at all, while a paper's title carries meaning even
+    when its abstract is missing, and OpenAlex has no abstract for roughly half
+    its recent records. Off by default, because a brand-new project with no
+    description yet is exactly the early work Teletran exists to catch.
+- **Two gaps moved out of conversation and into the backlog**: the PRD's unbuilt
+  promises (`max_pocs_to_greenlight`, `auto_mode`, the reject cooldown, the
+  per-POC PRD, plus `tech_stack` and `reviewers` read by nothing), each needing
+  "build it or delete the promise" rather than a schedule; and the agreed design
+  for candidate provenance, with second-opinion sampling deliberately deferred
+  and its revival triggers written down.
+- **Correction:** arXiv's `ANDNOT` was described here and in the plan as never
+  live-verified, and I claimed during this session that exclusions weren't
+  reaching arXiv at all. Both wrong: excluding a word present in every hit empties
+  the result set, and excluding an unrelated word changes nothing. The fallback
+  stays regardless, because an empty result is ambiguous. (`66f1a04`)
+
 ## 2026-09-19
 
 - **Correction to yesterday's entry: the retry item was not closed.** Phase 8b
