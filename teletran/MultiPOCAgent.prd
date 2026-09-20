@@ -618,6 +618,11 @@ rather than implying otherwise.
   `sources.github.token_env: GITHUB_TOKEN`), never the value itself. Collector
   runs (local shell, cron, or CI) read the actual token from the environment
   at runtime, so the config stays portable and safe to commit.
+- **Candidates carry normalised identifiers** (DOI, arXiv id, PMID) and dedup
+  matches on a shared one before falling back to the title, so the same work from
+  several venues is one candidate. Exact equality only, never similarity. A merge
+  freezes identity and keeps the other venue's sighting; `teletran reindex` fills
+  identifiers into older entries offline.
 - **Credentials resolve in three layers**, strongest first: a real environment
   variable, then `<repo_root>/.env`, then a per-user config written by
   `teletran configure`. What to watch is per repo and belongs in version control;

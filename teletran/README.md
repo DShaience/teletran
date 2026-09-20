@@ -205,6 +205,33 @@ Rather than lowering the bar for everyone, the source retries progressively
 looser searches when the strict one comes back empty, and says which tier
 answered. Set `min_stars: 0` to skip the strict tier entirely.
 
+## One work, one candidate
+
+Four paper venues can return the same work, so candidates carry normalised
+identifiers — DOI, arXiv id, PMID — and dedup matches on a shared one before
+falling back to the title. Matching is exact after normalisation, never
+similarity: a wrong merge is unrecoverable in a way a missed one isn't.
+
+A merge folds rather than discards. The entry id never changes (it's a filename,
+a worktree path and part of a branch name), nor does the title (it's the fallback
+dedup key). Only two things improve: an empty summary takes a later venue's
+abstract, and the source URL upgrades to a DOI link. The other venue's sighting is
+kept in `also_seen`, and `canonical` names the work independently of which venue
+found it first.
+
+For entries collected before this existed:
+
+```
+teletran reindex --path . --dry-run   # what would change
+teletran reindex --path .             # fill them in
+```
+
+It works offline — every entry id encodes an identifier, and a stored URL is
+often the DOI itself — and `collect` offers it only when it would actually change
+something. Entries that already share an identifier are reported, never merged:
+collapsing two existing entries would delete one, along with any score history or
+POC attached to it.
+
 ## Connect an agent
 
 ```
@@ -292,7 +319,7 @@ rest.
 
 ## Status
 
-Phases 0-11 of the implementation plan are complete: data layer, all four
+Phases 0-12 of the implementation plan are complete: data layer, all four
 Collector sources, the MCP server, branch/build/resume machinery, a polish pass
 (schema-version checking, this README), fixes from the first live trial, and
 the Product Brief (repo profile, approval gate, relevance gate, grounded
@@ -301,4 +328,4 @@ source warnings, `.env` loading), and research sources (Europe PMC, OpenAlex,
 Semantic Scholar, a source registry and per-run source reporting), every source
 retrying rather than losing a cycle to one slow response, and the triage tools
 (`abandon_poc`, `commit_ledger`, thin-candidate reporting), candidate provenance
-with verified citations, and credentials stored per user.
+with verified citations, credentials stored per user, and identifier-based dedup.

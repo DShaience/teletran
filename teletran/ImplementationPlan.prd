@@ -275,6 +275,19 @@ rewriting `poc-mas.yaml` — comes after its inputs are proven.
   can be blocked by a missing credential, so a second one would take a deliberate
   decision rather than arriving quietly. *Demoable:* set a key once, use it from
   two different repos.
+- **12 — Cross-source dedup.** Candidates carry normalised identifiers and dedup
+  joins on them before falling back to the title. Identity stays frozen through a
+  merge — the id is a filename, a worktree path and part of a branch name, and
+  `normalized_title` is the dedup key — while an empty summary and a preprint URL
+  may improve, narrowly, and the other venue's sighting is kept rather than
+  counted. Schema 3 → 4. `teletran reindex` derives identifiers for older entries
+  offline. **Recorded honestly: the identifier join has not fired once in live
+  use.** The premise that one paper occupies four ledger rows was inferred and
+  never measured; measured, the venues return near-disjoint sets and repeats were
+  already caught by entry id. Kept as cheap insurance and for canonical naming,
+  with the original justification corrected rather than buried. *Demoable:* two
+  records of one paper from different venues become one candidate with both
+  identifiers.
 
 ## 4. Testing Strategy
 

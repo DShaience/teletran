@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 
 from ...config import ProductConfig
 from ...models import Candidate, Provenance
+from ...identifiers import clean
 from ...util import is_valid_entry_id
 from ..http import get_json
 
@@ -26,7 +27,8 @@ RECENCY_WINDOW_YEARS = 1
 MIN_INTERVAL_SECONDS = 1.0
 """Semantic search is capped at one request per second, and says so in a 429."""
 SELECT_FIELDS = (
-    "id,display_name,publication_date,relevance_score,abstract_inverted_index,primary_location"
+    "id,display_name,publication_date,relevance_score,abstract_inverted_index,"
+    "primary_location,doi,ids"
 )
 
 
@@ -128,6 +130,13 @@ class OpenAlexSource:
             first_seen_at=now,
             last_seen_at=now,
             summary=reconstruct_abstract(work.get("abstract_inverted_index")),
+            identifiers=clean(
+                {
+                    "doi": work.get("doi") or "",
+                    # OpenAlex only carries a pmid for biomedical records.
+                    "pmid": str((work.get("ids") or {}).get("pmid") or ""),
+                }
+            ),
             provenance=Provenance(
                 source=self.name,
                 query=query,

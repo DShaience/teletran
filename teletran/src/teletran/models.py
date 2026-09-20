@@ -11,7 +11,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
 
 
 class SchemaVersionError(Exception):
@@ -26,11 +26,14 @@ def ensure_schema_version_supported(version: int, source: str) -> None:
             f"{version}, this install understands up to {CURRENT_SCHEMA_VERSION}). "
             "Upgrade Teletran before reading it."
         )
-    # Versions 2 and 3 only added optional fields and new statuses, so version-1 and
-    # version-2 files load unchanged. A version-2 entry simply has no provenance, which
-    # the ranked table reports as unknown rather than inventing: the query that found it
-    # is gone and cannot be reconstructed. A change that alters existing fields would
-    # need a migration here, keyed on the old version.
+    # Versions 2, 3 and 4 only added optional fields and new statuses, so older files
+    # load unchanged: a version-2 entry simply has no provenance, which the ranked table
+    # reports as unknown rather than inventing, and a version-3 entry has no identifiers
+    # until `teletran reindex` derives them. The refusal above is what makes the bump
+    # worth doing at all -- not that new files break old readers, but that an old reader
+    # would load a newer entry, silently drop the fields it doesn't know, and write it
+    # back. A change that alters existing fields would need a migration here, keyed on
+    # the old version.
 
 
 class POCStatus(str, Enum):
@@ -87,6 +90,8 @@ class Candidate(BaseModel):
     last_seen_at: datetime
     summary: str = ""
     provenance: Optional[Provenance] = None
+    identifiers: dict[str, str] = Field(default_factory=dict)
+    """Normalised, e.g. {"doi": "10.1109/iccv51070.2023.00371", "arxiv": "2304.02643"}."""
 
 
 class ScoreBreakdown(BaseModel):
@@ -139,6 +144,17 @@ class LedgerEntry(BaseModel):
     provenance: Optional[Provenance] = None
     """How the Collector found it. None for entries collected before schema 3, which
     the ranked table reports as unknown rather than guessing."""
+    identifiers: dict[str, str] = Field(default_factory=dict)
+    """Normalised identifiers this work is known by. Empty for entries collected before
+    schema 4 until `teletran reindex` derives what it can offline."""
+    canonical: Optional[str] = None
+    """What the work *is*, as "doi:...", "arxiv:..." or "pmid:...". Separate from `id`,
+    which is a filename, a worktree path and part of a branch name, and therefore frozen
+    once minted however much better an identifier arrives later."""
+    also_seen: list[Provenance] = Field(default_factory=list)
+    """Other venues that returned this same work. A duplicate used to vanish into a
+    counter; keeping the sighting means a wrong merge is detectable, and that a second
+    venue's opinion of the same paper isn't thrown away."""
     first_seen_at: datetime
     last_seen_at: datetime
     status: POCStatus = POCStatus.PENDING
