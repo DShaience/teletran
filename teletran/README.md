@@ -52,7 +52,7 @@ cd /path/to/the/repo/you/want/teletran/to/watch
 pip install "/path/to/your/teletran/checkout/teletran"
 teletran init --path . --product-name "My Product"
 # edit poc-mas.yaml: at least set domain_tags
-cp .env.example .env               # then fill in any API keys you have
+teletran configure                 # optional: store API keys once per machine
 teletran collect --path .          # populate the ledger once, manually
 teletran serve --path .            # then point your MCP-capable agent at this
 ```

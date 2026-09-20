@@ -606,6 +606,11 @@ rather than implying otherwise.
 - `teletran collect` — the model-free scanner; this is what an external
   cron/Task Scheduler/GitHub Action invokes on whatever cadence the user's own
   infra sets (Teletran does not manage scheduling itself).
+- `teletran configure` — stores credentials once per user rather than once per
+  repo, prompting without echoing. Optional: no credential is ever required.
+- `teletran reindex` — derives identifiers for entries collected before Teletran
+  recorded them, offline. Optional, and `collect` offers it only when it would
+  change something.
 
 ## 18. Security & Secrets
 
