@@ -1,6 +1,6 @@
 ---
 area: collector
-status: open
+status: agreed, in progress
 size: small
 raised: 2026-09-20, while deciding whether Teletran needs a memory system
 ---
@@ -57,10 +57,79 @@ reasons still hold: it needs a model, and a fuzzy merge is unrecoverable — two
 genuinely different papers silently collapsed into one entry is worse than two
 rows for one paper.
 
-## Open questions
+## Scope, measured rather than assumed
 
-- Which identifier is canonical when several are present, and which entry id
-  survives a merge (the first seen, or the most authoritative venue?).
-- Does merging need a schema bump for `identifiers` and the extra sightings?
-  Probably 3 → 4, on the same terms as before: optional fields only.
-- Should a merge be reversible, in case two records share a wrong DOI?
+Probed against the live APIs on 2026-09-20:
+
+- OpenAlex carries a DOI on every record and a PMID on biomedical ones; Europe
+  PMC carries a DOI and, for `MED` records, an id that **is** the PMID; Semantic
+  Scholar's `externalIds` carries DOI, ArXiv and PubMed together, which makes it
+  the natural bridge.
+- **The published record does not carry the preprint's identifier.** OpenAlex's
+  "Segment Anything" holds the ICCV DOI, not the arXiv id; Europe PMC preprints
+  hold their own preprint DOI, not the eventual journal one.
+
+So this solves *the same record appearing in several databases*, which is the
+bulk of the duplication now that three paper sources run. It does **not** solve
+*the same work in different versions* (preprint vs published), which is a
+different problem and mostly unsolvable mechanically. Title matching stays as the
+fallback it is today.
+
+## Decisions (2026-09-20)
+
+**Identity is separate from canonical identity.** The entry id is a filename, a
+worktree path, a report directory and part of a branch name; its only job is to
+be stable, so **first seen wins and it is never renamed**. What the work *is*
+lives in a `canonical` field (`doi:` preferred, then `arxiv:`, then `pmid:`).
+Renaming entries instead would mean moving ledger files and report directories,
+renaming live branches and worktrees, and leaving every prior `poc-results`
+commit pointing at an id that no longer exists — a great deal of moving parts to
+make a filename prettier.
+
+| Field | Rule on a merge |
+|---|---|
+| `id`, `first_seen_at` | Frozen forever |
+| `title` | Frozen. `normalized_title` is the dedup key, so a mutable title would stop an entry matching its own duplicates. Alternate titles live in `also_seen` |
+| `summary` | Upgraded **only when currently empty** |
+| `source` | Upgraded **only to a DOI link**, which is the more durable address |
+| `identifiers`, `also_seen` | Accumulate |
+
+"Take the longer summary" was rejected: it makes the same entry rewrite
+differently depending on which venue answered first that day. "Only when empty"
+is deterministic and fixes the case that matters, where an arXiv or GitHub entry
+arrived with nothing to score against.
+
+**Schema 3 → 4**, three optional fields: `identifiers`, `canonical`, `also_seen`.
+The bump is not because new files break old readers — pydantic ignores unknown
+fields — but the reverse: an older install would load an entry, silently drop the
+new fields and write it back, losing data. The version gate turns silent loss
+into a refusal.
+
+**Merging is recorded, not reversible by tool.** Today a duplicate vanishes into
+a counter; now the sighting is kept with its id, URL and provenance, so a wrong
+merge is detectable and recoverable by hand. A `split_candidate` tool waits until
+someone actually hits a wrong DOI. The guard that matters more: **merge only on
+exact identifier equality after normalisation, never on fuzzy similarity** — a
+wrong merge is unrecoverable in a way a missed one is not.
+
+**Never merge across kinds.** A GitHub repo implementing a paper is not a
+duplicate of it: you can build on either, and they have different feasibility.
+(Treating it as a *feasibility signal* is a separate item.)
+
+## Upgrading existing entries
+
+Entries upgrade lazily — a v3 entry becomes v4 whenever something rewrites it —
+and nothing is ever mutated on read.
+
+`teletran reindex` fills in what can be derived **offline**, with no network: the
+entry id already encodes an identifier in every case (`arxiv--2304.02643`,
+`epmc--MED-42531392` → PMID, `oa--W…`, `s2--…`), and a stored `source` URL is
+frequently the DOI itself. `--dry-run` lists what would change.
+
+`collect` offers it, and only when it would actually do something: the check runs
+the derivation in dry-run and stays silent unless entries would *gain*
+identifiers. Otherwise a ledger full of GitHub and Hacker News entries — which
+will never have a DOI — would nag forever.
+
+Network back-fill of DOIs is deferred: a request per entry to enrich candidates
+that in most cases will never be scored again.
