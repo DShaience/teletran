@@ -43,7 +43,7 @@ structure and memory; your own agent supplies the intelligence.
 
 ## Status
 
-Working software, not yet published to PyPI. Phases 0-11 of the implementation
+Working software, not yet published to PyPI. Phases 0-12 of the implementation
 plan are complete: the Collector, the MCP server, the build/resume machinery,
 the Product Brief and its scoring gate, and seven sources — GitHub, arXiv, your
 repo's own issues, Hacker News, Europe PMC, OpenAlex and Semantic Scholar — so a

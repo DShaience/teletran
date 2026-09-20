@@ -22,7 +22,6 @@ permanent record. This directory is a queue, not a history.
 | Item | Area | Size | Why it's here |
 |---|---|---|---|
 | [`collector-sourcing-expansion`](collector-sourcing-expansion.md) | collector | medium | Partly shipped in 8b; agent-proposed candidates and brief-chosen venues remain |
-| [`collector-cross-source-dedup`](collector-cross-source-dedup.md) | collector | small | One paper occupies four rows since seven venues went live; identifiers, not similarity |
 | [`collector-prior-decision-links`](collector-prior-decision-links.md) | collector | small | Nothing surfaces "we decided about this before"; keyword links, computed at collection |
 | [`mcp-lessons-rollup`](mcp-lessons-rollup.md) | mcp | small | Blocked: needs ~20 completed outcomes, and there are none |
 | [`docs-mcp-registration-and-reconnect`](docs-mcp-registration-and-reconnect.md) | docs | small | The documented registration path silently fails in VS Code |
