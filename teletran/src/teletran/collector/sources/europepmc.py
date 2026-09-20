@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from ...config import ProductConfig
 from ...models import Candidate, Provenance
+from ...identifiers import clean
 from ...util import is_valid_entry_id
 from ..http import get_json
 
@@ -106,6 +107,12 @@ class EuropePMCSource:
             first_seen_at=now,
             last_seen_at=now,
             summary=str(record.get("abstractText") or "").strip(),
+            identifiers=clean(
+                {
+                    "doi": record.get("doi") or "",
+                    "pmid": record.get("pmid") or (raw_id if archive == "MED" else ""),
+                }
+            ),
             provenance=Provenance(
                 source=self.name,
                 query=query,

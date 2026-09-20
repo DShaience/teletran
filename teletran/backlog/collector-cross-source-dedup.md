@@ -57,6 +57,33 @@ reasons still hold: it needs a model, and a fuzzy merge is unrecoverable — two
 genuinely different papers silently collapsed into one entry is worse than two
 rows for one paper.
 
+## Measured in live use, and the result is uncomfortable
+
+Built and then run against four paper venues (2026-09-20), 46 candidates a run:
+
+| Run | Result |
+|---|---|
+| First | 45 new, 1 duplicate — matched by **title**, not by identifier |
+| Second, same query | 0 new, 46 duplicates — 45 by **same id**, 2 by **same title**, **0 by identifier** |
+
+Identifier capture works: 45 of 45 entries carry one (35 DOIs, 14 PMIDs, 12 arXiv
+ids). The join itself has never fired.
+
+The premise — "one paper occupies four ledger rows" — was inferred from an
+85-candidate run and never measured. Measured, the four venues return almost
+disjoint sets: each ranks differently (OpenAlex by embedding similarity, Semantic
+Scholar by its own relevance, Europe PMC over TITLE_ABS, arXiv by recency) over
+partly different corpora, and each returns about a dozen results. Repeats across
+runs were already caught by the entry id, because a source mints the same id for
+the same work every time.
+
+**So the claim that dedup was "the actual token problem" was wrong.** The real
+cost is the volume of *distinct* candidates per run, which this doesn't touch.
+What this is: cheap insurance for the case where the same work arrives from a
+venue it didn't come from last time, plus `canonical` as a meaningful name for a
+work, plus the offline reindex path. Worth keeping at its cost; not worth the
+justification originally given for it.
+
 ## Scope, measured rather than assumed
 
 Probed against the live APIs on 2026-09-20:

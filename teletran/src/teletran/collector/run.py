@@ -12,7 +12,8 @@ from ..ledger import list_entries, save_entry
 from ..models import Candidate, LedgerEntry, POCStatus
 from .base import Source
 from ..util import is_valid_entry_id
-from .dedup import find_duplicate, normalize_title
+from ..identifiers import canonical_of
+from .dedup import find_duplicate_with_reason, normalize_title
 from .registry import SourceStatus, resolve
 
 
@@ -113,11 +114,16 @@ def run_collection_cycle(
                 )
                 continue
 
-            duplicate = find_duplicate(candidate, ledger_entries)
+            duplicate, reason = find_duplicate_with_reason(candidate, ledger_entries)
             if duplicate is not None:
-                duplicate.last_seen_at = candidate.last_seen_at
+                _merge_sighting(duplicate, candidate)
                 save_entry(repo_root, duplicate)
                 result.duplicates += 1
+                _append_log(
+                    log_path,
+                    f"{now.isoformat()} DUPLICATE source={source.name} id={candidate.id} "
+                    f"merged into {duplicate.id} ({reason})",
+                )
                 continue
 
             entry = LedgerEntry(
@@ -129,6 +135,8 @@ def run_collection_cycle(
                 first_seen_at=candidate.first_seen_at,
                 last_seen_at=candidate.last_seen_at,
                 provenance=candidate.provenance,
+                identifiers=dict(candidate.identifiers),
+                canonical=canonical_of(candidate.identifiers),
                 status=POCStatus.PENDING,
             )
             save_entry(repo_root, entry)
@@ -161,6 +169,32 @@ def run_collection_cycle(
 def _append_log(log_path: Path, message: str) -> None:
     with log_path.open("a", encoding="utf-8") as f:
         f.write(message + "\n")
+
+
+def _merge_sighting(entry: LedgerEntry, candidate: Candidate) -> None:
+    """Fold a second venue's sighting into the entry that already exists.
+
+    Identity is frozen: id, first_seen_at and title never change, because the id is a
+    filename, a worktree path and part of a branch name, and normalized_title is the
+    dedup key. Only two things improve, and both narrowly, so that the same entry
+    doesn't rewrite differently depending on which venue answered first that day.
+    """
+    entry.last_seen_at = candidate.last_seen_at
+    entry.identifiers = {**candidate.identifiers, **entry.identifiers}
+    entry.canonical = canonical_of(entry.identifiers) or entry.canonical
+
+    # An arXiv or GitHub candidate often arrives with nothing to score against; a later
+    # venue's abstract is strictly better than the empty string.
+    if not (entry.summary or "").strip() and (candidate.summary or "").strip():
+        entry.summary = candidate.summary
+    # A DOI link outlives a preprint URL, so it's worth taking -- but only that.
+    if "doi.org" in (candidate.source or "") and "doi.org" not in (entry.source or ""):
+        entry.source = candidate.source
+
+    if candidate.provenance is not None:
+        already = {(seen.source, seen.query) for seen in entry.also_seen}
+        if (candidate.provenance.source, candidate.provenance.query) not in already:
+            entry.also_seen.append(candidate.provenance)
 
 
 def _min_summary_chars(config: ProductConfig, source_name: str) -> int:

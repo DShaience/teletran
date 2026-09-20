@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from xml.etree import ElementTree
 
 from ...config import ProductConfig
+from ...identifiers import clean
 from ...models import Candidate, Provenance
 from ..http import request
 
@@ -96,6 +97,7 @@ def _query(search_query: str, warnings: list[str] | None = None) -> list[Candida
                 first_seen_at=now,
                 last_seen_at=now,
                 summary=summary,
+                identifiers=clean({"arxiv": arxiv_id}),
                 provenance=Provenance(
                     source="arxiv",
                     query=search_query,

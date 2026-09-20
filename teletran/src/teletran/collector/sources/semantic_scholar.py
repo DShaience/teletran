@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from ...config import ProductConfig
 from ...models import Candidate, Provenance
+from ...identifiers import clean
 from ...util import is_valid_entry_id
 from ..http import get_json
 
@@ -100,6 +101,7 @@ class SemanticScholarSource:
         self, paper: dict, now: datetime, query: str, rank: int
     ) -> Candidate | None:
         paper_id = str(paper.get("paperId") or "").strip()
+        external = paper.get("externalIds") or {}
         title = str(paper.get("title") or "").strip()
         if not paper_id or not title:
             return None
@@ -114,6 +116,15 @@ class SemanticScholarSource:
             first_seen_at=now,
             last_seen_at=now,
             summary=str(paper.get("abstract") or "").strip(),
+            # The one source that returns DOI, ArXiv and PubMed together, which makes it
+            # the bridge between the preprint world and the published one.
+            identifiers=clean(
+                {
+                    "doi": external.get("DOI") or "",
+                    "arxiv": external.get("ArXiv") or "",
+                    "pmid": str(external.get("PubMed") or ""),
+                }
+            ),
             provenance=Provenance(
                 source=self.name,
                 query=query,

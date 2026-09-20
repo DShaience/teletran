@@ -18,6 +18,7 @@ from .env import (
     write_user_credential,
 )
 from .ledger import ledger_dir
+from . import reindex as reindex_module
 
 app = typer.Typer(help="Teletran -- a POC-capable multi-agent system.")
 
@@ -113,6 +114,62 @@ def collect(
         typer.echo("Sources:")
         for status in result.source_status:
             typer.echo(status.line())
+
+    # Offered, never run: reindex rewrites many ledger files, which belongs in a
+    # deliberate commit. Silent when it would change nothing, so a ledger of GitHub and
+    # Hacker News entries -- which will never have a DOI -- doesn't nag forever.
+    pending_reindex = reindex_module.plan(repo_root)
+    if pending_reindex:
+        typer.echo("")
+        typer.echo(
+            f"  i {len(pending_reindex)} ledger entry(s) could gain identifiers "
+            "(arXiv ids, PMIDs, DOIs already in their stored URLs)."
+        )
+        typer.echo(
+            "    Identifiers let the same paper from several venues collapse into one "
+            "candidate. Run `teletran reindex --path .` to fill them in."
+        )
+
+
+@app.command()
+def reindex(
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="List what would change, and stop."),
+) -> None:
+    """Fill in identifiers for entries collected before Teletran recorded them.
+
+    Offline: every source encodes an identifier in the id it mints, and a stored source
+    URL is frequently the DOI itself, so most of an old ledger can be joined without a
+    single request. Identifiers are what let the same paper arriving from four venues
+    collapse into one candidate instead of four.
+    """
+    repo_root = path.resolve()
+    changes = reindex_module.plan(repo_root)
+
+    if not changes:
+        typer.echo("Nothing to do: no ledger entry can gain an identifier offline.")
+    elif dry_run:
+        typer.echo(f"{len(changes)} entry(s) would gain identifiers:")
+        for change in changes:
+            typer.echo(change.line())
+        typer.echo("")
+        typer.echo("Run without --dry-run to write them.")
+    else:
+        written = reindex_module.apply(repo_root)
+        typer.echo(f"Updated {len(written)} entry(s):")
+        for change in written:
+            typer.echo(change.line())
+
+    collisions = reindex_module.existing_collisions(repo_root)
+    if collisions:
+        # Reported, never merged: collapsing two entries that already exist means
+        # deleting one, and with it any score history or POC attached to it.
+        typer.echo("")
+        typer.echo(f"{len(collisions)} pair(s) in the ledger now share an identifier:")
+        for first, second, key in collisions[:10]:
+            typer.echo(f"  {first} and {second} ({key})")
+        typer.echo("These were collected separately and are left alone; future sightings")
+        typer.echo("of the same work will fold into whichever entry is found first.")
 
 
 @app.command()
