@@ -149,7 +149,8 @@ first.
 
 ## 2026-09-19
 
-- **Correction to yesterday's entry: the retry item was not closed.** Phase 8b
+- **Phase 8c — retry coverage. Correction to yesterday's entry: the retry item
+  was not closed.** Phase 8b
   said every source had gained pacing and one retry. Four of seven had. arXiv,
   Hacker News and `repo_issues` were never migrated and still called `httpx`
   directly with a bare timeout — arXiv being the source that timed out in all
