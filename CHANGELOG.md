@@ -5,6 +5,45 @@ that introduced it, referenced in parentheses). Focused on the big blocks —
 design docs and phase completions — not every individual commit. Newest
 first.
 
+## 2026-09-20
+
+- **Phase 12 — one work, one candidate.** Four paper venues can return the same
+  study, and titles diverge between them: retitled preprints, subtitles present in
+  one record and not another, bracketed translations, LaTeX against Unicode. So
+  candidates now carry normalised identifiers — DOI, arXiv id, PMID — and dedup
+  joins on a shared one before falling back to the title it used before.
+  Normalisation is the whole game: four spellings of a DOI reduce to one, and
+  `v1`/`v3` of a preprint reduce to one work rather than re-triaging every
+  revision. Matching is exact equality, never similarity, because a wrong merge is
+  unrecoverable in a way a missed one isn't.
+  - *A merge folds rather than discards.* Identity is frozen — the id is a
+    filename, a worktree path and part of a branch name, and the title is the
+    fallback dedup key — while two things improve narrowly: an empty summary takes
+    a later venue's abstract, and a preprint URL upgrades to a DOI link. The other
+    venue's sighting is kept in `also_seen`, where a duplicate previously vanished
+    into a counter, and `canonical` names the work independently of which venue
+    found it first.
+  - *`teletran reindex`* fills identifiers into older entries offline — every id
+    encodes one, and a stored URL is frequently the DOI itself. `collect` offers it
+    only when it would change something, so a ledger of GitHub and Hacker News
+    entries doesn't nag about DOIs they will never have. Entries that already share
+    an identifier are reported and never merged: collapsing two existing entries
+    means deleting one, along with any score history or POC attached to it.
+  - Schema 3 → 4. The bump isn't because new files break old readers — unknown
+    fields are ignored — but the reverse: an old reader would drop them on rewrite
+    and lose data silently.
+  - **Recorded rather than buried: the identifier join has not fired once in live
+    use.** Two runs of 46 candidates each; every repeat was caught by entry id (45)
+    or title (2), none by an identifier. The premise that one paper occupies four
+    ledger rows was inferred from an earlier run and never measured. Measured, the
+    venues return near-disjoint sets — four different ranking functions over partly
+    different corpora, a dozen results each — and repeats were already handled,
+    because a source mints the same id for the same work every time. The claim that
+    dedup was "the actual token problem" was wrong; the real cost is the volume of
+    *distinct* candidates, which this doesn't touch. Kept as cheap insurance for
+    the cross-venue case and for canonical naming, with the justification corrected
+    rather than retold. (`44d015c`)
+
 ## 2026-09-19 (Phase 11)
 
 - **Credentials belong to you, not to the repo.** Two kinds of configuration had
