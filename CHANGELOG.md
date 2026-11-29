@@ -5,6 +5,43 @@ that introduced it, referenced in parentheses). Focused on the big blocks —
 design docs and phase completions — not every individual commit. Newest
 first.
 
+## Unreleased (`MAS-refactor` branch)
+
+- **PRD revision 2: a multi-agent system on a local model replaces MCP.**
+  Teletran stops being a server an external agent drives and becomes the agent
+  system itself, with Profiler, Scout, Reviewer, Planner, Builder and Evaluator
+  roles running on a local model through any OpenAI-compatible endpoint
+  (llama.cpp by default). Four trial rounds showed the costs of revision 1:
+  nothing happened unattended past collection, and `report_outcome` never ran
+  once; a wrong score couldn't be traced, because prompts and reasoning lived in
+  a third-party client; and guardrails were advisory, because Teletran had no
+  control over the agent's process.
+  - *Pattern:* a code-driven state machine over the ledger, with specialist
+    agents and LangGraph routing on `status`. Group chat and LLM-supervisor
+    designs were considered and rejected for a small local model.
+  - *No per-candidate human gate.* Deterministic selection, throughput caps,
+    enforced budgets and a kill switch replace it. The Product Brief stays a
+    human gate.
+  - *Two kinds of state, two owners:* the ledger stays the committed domain
+    record; LangGraph's checkpointer holds execution state only and replaces
+    `run-state.json`, its `interrupt()` is the approval queue, and its state
+    history is replay.
+  - *An enforced sandbox:* the Builder runs in Docker with no network, a
+    read-only root and only its worktree mounted, has no git tool, and asks for
+    approval before anything external. Verified on the reference machine.
+  - *Observability as a requirement:* every prompt, response, reasoning trace and
+    tool call goes to a JSONL trace per run.
+  - Verified against the reference backend (Gemma 4 26B-A4B on llama.cpp):
+    schema-constrained output and tool calling both work, and thinking has to be
+    budgeted in `max_tokens`. With 400 tokens it consumed the whole budget and
+    returned nothing.
+  - The implementation plan sequences the migration as Phase 13a–h, Reviewer
+    first and Builder last, with agent evaluation (G-Eval/DeepEval) deferred to
+    Phase 14 until traces show what to measure.
+  - Backlog: the two MCP documentation items are removed; `mcp-*` items are
+    renamed `agents-*` and updated; second-opinion scoring's "runs unattended"
+    trigger is recorded as fired.
+
 ## 2026-09-20
 
 - **Phase 12 — one work, one candidate.** Four paper venues can return the same

@@ -5,7 +5,7 @@ One file per item. Nothing here is scheduled; the phased plan lives in
 
 ## Naming
 
-`<area>-<slug>.md`, where area is one of `cli`, `collector`, `mcp`, `docs` or
+`<area>-<slug>.md`, where area is one of `agents`, `cli`, `collector`, `docs` or
 `project`. No numbers: they collide across branches and say nothing about the
 item.
 
@@ -21,12 +21,13 @@ permanent record. This directory is a queue, not a history.
 
 | Item | Area | Size | Why it's here |
 |---|---|---|---|
-| [`collector-sourcing-expansion`](collector-sourcing-expansion.md) | collector | medium | Partly shipped in 8b; agent-proposed candidates and brief-chosen venues remain |
+| [`agents-symbol-outlines`](agents-symbol-outlines.md) | agents | medium | The repo profile can't say what the code contains, and a local model's context can't afford to find out by reading |
+| [`agents-second-opinion-sampling`](agents-second-opinion-sampling.md) | agents | medium | Its "runs unattended" trigger fired with revision 2; scheduled with Phase 14 |
+| [`agents-lessons-rollup`](agents-lessons-rollup.md) | agents | small | Blocked: needs ~20 completed outcomes, and there are none |
+| [`collector-sourcing-expansion`](collector-sourcing-expansion.md) | collector | medium | Agent-proposed queries moved into the PRD; brief-chosen venues and arXiv feeds remain |
 | [`collector-prior-decision-links`](collector-prior-decision-links.md) | collector | small | Nothing surfaces "we decided about this before"; keyword links, computed at collection |
-| [`mcp-lessons-rollup`](mcp-lessons-rollup.md) | mcp | small | Blocked: needs ~20 completed outcomes, and there are none |
-| [`docs-mcp-registration-and-reconnect`](docs-mcp-registration-and-reconnect.md) | docs | small | The documented registration path silently fails in VS Code |
-| [`docs-companion-mcp-servers`](docs-companion-mcp-servers.md) | docs | tiny | Which other MCP servers pair well with Teletran |
-| [`mcp-symbol-outlines`](mcp-symbol-outlines.md) | mcp | medium | The repo profile can't say what the code contains |
-| [`project-prd-promises-vs-code`](project-prd-promises-vs-code.md) | project | small each | Specified but never built; each needs "build it or delete the promise" |
+| [`project-prd-promises-vs-code`](project-prd-promises-vs-code.md) | project | small | Mostly resolved by revision 2; the reject cooldown remains, and a re-check after Phase 13 |
 | [`project-choose-a-license`](project-choose-a-license.md) | project | small | Blocks the repo ever going public |
-| [`mcp-second-opinion-sampling`](mcp-second-opinion-sampling.md) | mcp | medium | Deferred by decision — the file lists the triggers that should revive it |
+
+Removed with revision 2 (MCP retired): `docs-mcp-registration-and-reconnect` and
+`docs-companion-mcp-servers`.

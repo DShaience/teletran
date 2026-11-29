@@ -4,9 +4,14 @@ The Teletran package: a stateful [MCP](https://modelcontextprotocol.io) server
 plus a model-free scheduled Collector. It never calls an AI model itself --
 the reasoning (scoring candidates, judging outcomes, writing code) is done by
 whatever MCP-capable agent you already run (Claude Code, etc.) against your
-own subscription. See [`MultiPOCAgent.prd`](MultiPOCAgent.prd) for the
-full design and [`ImplementationPlan.prd`](ImplementationPlan.prd) for
-how it's built.
+own subscription.
+
+> **This README documents the MCP version, which is being replaced.** Revision 2
+> of [`MultiPOCAgent.prd`](MultiPOCAgent.prd) redesigns Teletran as an
+> in-process multi-agent system on a local model, and Phase 13 of
+> [`ImplementationPlan.prd`](ImplementationPlan.prd) migrates to it in steps.
+> Everything below stays accurate until Phase 13h removes `teletran serve`; each
+> sub-phase updates the sections it changes.
 
 ## Install
 
