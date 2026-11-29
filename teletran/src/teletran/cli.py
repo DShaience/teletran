@@ -224,6 +224,100 @@ def configure(
     typer.echo("A real environment variable, or a repo .env, still overrides it.")
 
 
+llm_app = typer.Typer(help="The local model every agent runs on (PRD §17).")
+app.add_typer(llm_app, name="llm")
+
+
+@llm_app.command("check")
+def llm_check(
+    path: Path = typer.Option(Path("."), "--path", help="Repo root; its poc-mas.yaml llm: section is used if present."),
+) -> None:
+    """Check the LLM endpoint: is the model there, and do structured output and tool
+    calling both work? Each check uses the settings of the role that depends on it."""
+    from pydantic import BaseModel as _BaseModel
+
+    from .config import LLMConfig
+    from .llm import LLMClient, LLMError
+    from .trace import Tracer
+
+    repo_root = path.resolve()
+    config_path = repo_root / DEFAULT_CONFIG_FILENAME
+    load_credentials(repo_root)
+    llm_config = load_config(config_path).llm if config_path.exists() else LLMConfig()
+    # Traced only inside a Teletran repo: a check run from anywhere else shouldn't leave
+    # a poc-results/ directory behind.
+    tracer = Tracer.for_run(repo_root) if config_path.exists() else Tracer.disabled()
+    client = LLMClient(llm_config, tracer)
+
+    typer.echo(f"Endpoint: {llm_config.base_url}")
+    failures = 0
+
+    def report(ok: bool, label: str, detail: str) -> None:
+        nonlocal failures
+        failures += 0 if ok else 1
+        typer.echo(f"  {'+' if ok else '!'} {label}: {detail}")
+
+    try:
+        models = client.list_models()
+        present = llm_config.model in models
+        report(present, "model", f"{llm_config.model} {'is served' if present else 'NOT FOUND'}"
+               + ("" if present else f" (served: {', '.join(models) or 'none'})"))
+    except LLMError as exc:
+        report(False, "endpoint", str(exc))
+        raise typer.Exit(code=1)
+
+    class _Probe(_BaseModel):
+        relevance: int
+        reason: str
+
+    reviewer = llm_config.for_role("reviewer")
+    try:
+        parsed, reply = client.structured(
+            "reviewer",
+            [{"role": "user", "content": (
+                "Rate 1-5 how relevant 'a U-Net variant for nucleus segmentation in "
+                "fluorescence microscopy' is to a chromosome-imaging product, with a "
+                "one-sentence reason."
+            )}],
+            _Probe,
+        )
+        report(True, "structured output", f"relevance={parsed.relevance} "
+               f"({_speed(reply)}, thinking={'on' if reviewer.thinking else 'off'})")
+    except LLMError as exc:
+        report(False, "structured output", str(exc))
+
+    builder = llm_config.for_role("builder")
+    tool = {"type": "function", "function": {
+        "name": "read_file",
+        "description": "Read a file in the worktree.",
+        "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+    }}
+    try:
+        reply = client.chat("builder", [{"role": "user", "content": "Read src/app.py."}], tools=[tool])
+        call = reply.tool_calls[0] if reply.tool_calls else None
+        ok = call is not None and call.name == "read_file" and call.arguments is not None
+        report(ok, "tool calling", (f"{call.name}({call.raw_arguments})" if call else "no tool call made")
+               + f" ({_speed(reply)}, thinking={'on' if builder.thinking else 'off'})")
+    except LLMError as exc:
+        report(False, "tool calling", str(exc))
+
+    if tracer.path:
+        typer.echo(f"Trace: {tracer.path}")
+    if failures:
+        raise typer.Exit(code=1)
+
+
+def _speed(reply) -> str:
+    rate = reply.timings.get("predicted_per_second")
+    tokens = reply.usage.get("completion_tokens")
+    parts = [f"{reply.elapsed_seconds:.1f}s"]
+    if tokens is not None:
+        parts.append(f"{tokens} tokens")
+    if rate:
+        parts.append(f"{rate:.0f} tok/s")
+    return ", ".join(parts)
+
+
 def main() -> None:
     app()
 

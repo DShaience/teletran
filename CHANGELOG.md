@@ -7,6 +7,19 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **Phase 13b — the LLM client and run traces.** `llm/client.py` calls any
+  OpenAI-compatible endpoint with `httpx` directly, so the traced request is the
+  request sent. It sends a Pydantic model's schema as `response_format` and
+  validates the reply against the same model, retrying once with the validation
+  error; sets thinking per role; retries transient failures, including the empty
+  body a llama.cpp router returns while loading; and turns a reply that thinking
+  cut off at `max_tokens` into an error naming the setting to change. `trace.py`
+  writes one JSONL file per run under `poc-results/traces/`, gitignored from
+  inside its own directory so `commit_ledger` can never stage it. Config gains an
+  `llm:` section with per-role overrides; configs without one load unchanged.
+  `teletran llm check` verifies the model, structured output and tool calling.
+  Against the reference server, all three passed; a first call after idle took
+  39 s while the router reloaded the model.
 - **Phase 13a — the operations layer.** Every rule the MCP tools enforced (the
   brief gate, the 1–5 scale, the relevance gate, reference checks, scoreable
   statuses, id validation, the base-branch commit guard) now lives in `ops.py` as

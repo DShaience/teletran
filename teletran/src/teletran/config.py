@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -54,6 +55,78 @@ class BriefConfig(BaseModel):
     where the repo leaves gaps, always, or never (PRD §8.1)."""
 
 
+AGENT_ROLES = ("profiler", "reviewer", "planner", "builder", "evaluator")
+
+
+class RoleConfig(BaseModel):
+    """Per-role LLM overrides (PRD §17). Anything left unset falls back to LLMConfig."""
+
+    model: Optional[str] = None
+    base_url: Optional[str] = None
+    thinking: Optional[bool] = None
+    """Gemma-style reasoning before the answer. It counts against max_tokens: with too
+    small a budget the model thinks until the limit and returns no answer at all."""
+    max_tokens: Optional[int] = None
+    temperature: Optional[float] = None
+    max_steps: Optional[int] = None
+    """Tool-loop roles only (Profiler, Builder): a hard cap on tool calls per run."""
+
+
+# Defaults per role, chosen from measurements on the reference model (PRD §17): a
+# small scoring call took ~1 s without thinking and ~13 s with it.
+DEFAULT_ROLES: dict[str, dict] = {
+    "profiler": {"thinking": True, "max_tokens": 8000, "max_steps": 30},
+    "reviewer": {"thinking": False, "max_tokens": 1500},
+    "planner": {"thinking": True, "max_tokens": 6000},
+    "builder": {"thinking": True, "max_tokens": 8000, "max_steps": 40},
+    "evaluator": {"thinking": True, "max_tokens": 4000},
+}
+
+
+@dataclass(frozen=True)
+class ResolvedRole:
+    role: str
+    model: str
+    base_url: str
+    thinking: bool
+    max_tokens: int
+    temperature: Optional[float]
+    max_steps: Optional[int]
+
+
+class LLMConfig(BaseModel):
+    """The OpenAI-compatible endpoint every agent calls (PRD §17)."""
+
+    base_url: str = "http://localhost:8080/v1"
+    api_key_env: Optional[str] = None
+    """Name of the environment variable holding a key, never the key itself. llama.cpp
+    needs none."""
+    model: str = "teletran-gemma26"
+    timeout_seconds: float = 300.0
+    thinking_control: Literal["chat_template_kwargs", "none"] = "chat_template_kwargs"
+    """How the per-role thinking flag is sent. llama.cpp reads chat_template_kwargs;
+    set "none" for a hosted API that rejects unknown request fields."""
+    roles: dict[str, RoleConfig] = Field(default_factory=dict)
+
+    def for_role(self, role: str) -> ResolvedRole:
+        defaults = DEFAULT_ROLES.get(role, {})
+        override = self.roles.get(role, RoleConfig())
+
+        def pick(name: str, fallback=None):
+            value = getattr(override, name)
+            return value if value is not None else defaults.get(name, fallback)
+
+        return ResolvedRole(
+            role=role,
+            model=override.model or self.model,
+            base_url=(override.base_url or self.base_url).rstrip("/"),
+            thinking=bool(pick("thinking", False)),
+            max_tokens=int(pick("max_tokens", 2000)),
+            temperature=pick("temperature"),
+            max_steps=pick("max_steps"),
+        )
+
+
 class ProductConfig(BaseModel):
     """The structured half of product config; context_docs carries the narrative half (PRD §12.1)."""
 
@@ -81,6 +154,7 @@ class ProductConfig(BaseModel):
     candidate goes to the watch list (PRD §9). A weighted sum alone lets high
     feasibility carry an irrelevant candidate up the table."""
     brief: BriefConfig = Field(default_factory=BriefConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
 
 
 def load_config(path: Path) -> ProductConfig:

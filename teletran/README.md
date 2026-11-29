@@ -13,6 +13,29 @@ own subscription.
 > Everything below stays accurate until Phase 13h removes `teletran serve`; each
 > sub-phase updates the sections it changes.
 
+## The local model (Phase 13, in progress)
+
+Agents run on any OpenAI-compatible endpoint, llama.cpp by default. Configure it in
+`poc-mas.yaml` (every field is optional; these are the defaults):
+
+```yaml
+llm:
+  base_url: http://localhost:8080/v1
+  model: teletran-gemma26
+  roles:
+    reviewer: { thinking: false, max_tokens: 1500 }
+```
+
+Then check that it works:
+
+```
+teletran llm check --path .
+```
+
+That confirms the model is served and that structured output and tool calling both
+work, with timings. Inside a Teletran repo it also writes a trace to
+`poc-results/traces/`, which is gitignored.
+
 ## Install
 
 Not yet published to PyPI. In the virtualenv for the repo you want Teletran

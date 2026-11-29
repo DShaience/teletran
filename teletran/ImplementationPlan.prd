@@ -114,7 +114,7 @@ whose output Teletran can already check mechanically.
   monkeypatch retargeted from the tools module to `ops`. New tests call ops
   directly. *Demoable:* the full test suite, including `test_ops.py`, which
   triages candidates without MCP.
-- **13b — LLM client and traces.** `llm/client.py`: chat completions over
+- **13b — LLM client and traces.** *(done)* `llm/client.py`: chat completions over
   `httpx`, `json_schema` output from a Pydantic model, `tools`, a per-role thinking
   toggle, transient-error retry (including the empty body a llama.cpp router
   returns while loading a model), one invalid-output retry. `trace.py`: the JSONL
