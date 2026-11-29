@@ -29,3 +29,13 @@ teletran = "teletran.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/teletran"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# helpers.py and conftest.py live at the top of tests/; test files sit in subfolders.
+pythonpath = ["tests"]
+markers = [
+    "llm: talks to the live model at llm.base_url (run with -m llm)",
+    "docker: needs a running Docker engine (run with -m docker)",
+]
+addopts = "-m 'not llm and not docker'"

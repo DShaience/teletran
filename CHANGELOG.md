@@ -7,6 +7,20 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **Tests cut from 362 to 271, kept by necessity rather than coverage.** A test now
+  earns its place by protecting a rule of ours, a bug that happened, an API quirk we
+  encoded, or a security boundary (ImplementationPlan §4). Removed: tests of library
+  behaviour (YAML and pydantic round trips, dotenv, typer output), trivial plumbing,
+  the retired checkpoint mechanism, MCP formatting, and the same rule tested in up to
+  seven places through the MCP adapter. Each remaining rule is one table-driven test
+  called through ops, in folders by contract (`core`, `rules`, `collector`,
+  `agents`) rather than by the phase that added it. `tests/live/` holds two
+  `-m llm` checks against the real model, skipped by default. Coverage went from 86%
+  to 80%; every line no longer reached is MCP-only, retired, or a pass-through.
+  - Writing one test per rule found a bug: with a shell variable overriding a
+    `.env` value, `load_credentials` still reported the name as loaded from
+    "repo .env". It now reports only what it actually loaded, and tells its own
+    earlier loads from a real environment variable by the value.
 - **Phase 13c — the Reviewer, `teletran run` and `teletran status`.** `run`
   collects, then reviews every pending candidate and every score that predates
   the current brief, unattended, and commits the ledger once at the end. Each

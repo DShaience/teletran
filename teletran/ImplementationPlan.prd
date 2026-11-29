@@ -180,19 +180,42 @@ can quantify, or about twenty completed outcomes.
 
 ## 4. Testing Strategy
 
-- **Everything below the LLM is tested without one**, as before: ops, views,
-  selector, sandbox path jail, trace writer, graph routing.
-- **Agents are tested against a fake LLM client** that returns scripted responses
-  and records requests, so a test asserts both what an agent sends (the context
-  it built, the schema it asked for) and what it does with a reply, including
-  malformed ones.
-- **The graph is tested with in-memory checkpointing**: routing by status,
-  resume after an interrupt, the approval round trip, budget kills.
-- **Sandbox tests need Docker** and are marked `docker`; they are skipped where
-  Docker isn't available.
-- **Live-model tests** are marked `llm` and skipped by default. They run against
-  `llm.base_url`, check shape rather than content, and are how a model or prompt
-  change gets a smoke test.
+**A test earns its place by protecting one of four things** (adopted 2026-11-29, when
+the suite was cut from 362 tests to 271 with no rule left untested):
+
+1. **A rule of ours** whose violation would make Teletran do the wrong thing: the
+   brief gate, the relevance gate, citation checks, the base-branch commit guard.
+2. **A bug that actually happened**, so it can't return. Say so in the docstring.
+3. **An external API quirk we encoded**: GitHub's operator budget, Hacker News
+   returning nothing for a quoted negative, arXiv's `ANDNOT` grouping.
+4. **A security boundary**: values never printed, paths held inside the repo,
+   untrusted text fenced, the sandbox's limits.
+
+Not tested: that a library works (a pydantic or YAML round trip, dotenv reading a
+file, typer printing), trivial plumbing (a missing file returns None), CLI wording,
+and code already scheduled for deletion. Coverage is a map of what ran, not a target:
+two cases that run the same lines can still pin different behaviour, and a line that
+merely moves data needs no test of its own.
+
+**Shape.** One table-driven test per rule, listing all its cases in one place, called
+through the layer that owns the rule (ops for ledger rules, not the CLI or MCP).
+
+```
+tests/core/       credentials, inputs Teletran refuses, the repo profile
+tests/rules/      scoring, triage, brief lifecycle, POC isolation, commits (via ops)
+tests/collector/  one file per source and its quirks; dedup, retry, registry, provenance
+tests/agents/     the LLM client, the tool loop, each agent (a fake model server)
+tests/live/       marked `llm` or `docker`; skipped by default, run with -m llm
+```
+
+- **Agents run the real LLM client against a fake OpenAI-compatible server**, so a test
+  asserts what was sent (the context, the schema) and what each kind of reply does,
+  including malformed ones and ops refusals.
+- **Live tests check shape, not opinion.** Run them after changing a model, a prompt or
+  a llama.cpp build.
+- **The graph** (13f) is tested with in-memory checkpointing: routing by status, resume
+  after an interrupt, the approval round trip, budget kills.
+- **Sandbox tests** need Docker and are marked `docker`.
 
 ## 5. Decisions
 

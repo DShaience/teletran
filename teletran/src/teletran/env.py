@@ -101,31 +101,40 @@ def user_config_path() -> Path:
 def load_credentials(repo_root: Path) -> dict[str, str]:
     """Load both layers and return {NAME: where it came from}, never a value.
 
-    Loaded strongest-first with override=False throughout, so an earlier layer always
-    beats a later one and a real environment variable beats both.
+    Strongest first, never overriding, so an earlier layer beats a later one and a real
+    environment variable beats both. A name the real environment already set isn't
+    reported, because nothing was loaded for it.
     """
     origins: dict[str, str] = {}
     for label, path in (("repo .env", Path(repo_root) / ENV_FILENAME), ("user config", user_config_path())):
         if not path.exists():
             continue
-        for name in _load_file(path):
-            # Whoever set it first wins, so the first layer to mention a name owns it.
+        for name, value in _read_file(path).items():
+            current = os.environ.get(name, "")
+            if not current.strip():
+                os.environ[name] = value
+                _LOADED[name] = value
+            elif _LOADED.get(name) != current:
+                continue  # set by the real environment, which wins
             origins.setdefault(name, label)
     return origins
 
 
-def _load_file(path: Path) -> list[str]:
+_LOADED: dict[str, str] = {}
+"""What this process put into os.environ, so a second load_credentials call can tell
+its own earlier work from a real environment variable."""
+
+
+def _read_file(path: Path) -> dict[str, str]:
     try:
-        from dotenv import dotenv_values, load_dotenv
+        from dotenv import dotenv_values
     except ImportError as exc:  # pragma: no cover - depends on the installed env
         raise RuntimeError(
             f"{path} exists but python-dotenv isn't installed, so its variables can't be "
             "loaded. Reinstall Teletran (pip install -e <path>) to pick up the dependency, "
             "or export the variables yourself."
         ) from exc
-    supplied = [name for name, value in dotenv_values(path).items() if value]
-    load_dotenv(path, override=False)
-    return sorted(supplied)
+    return {name: value for name, value in sorted(dotenv_values(path).items()) if value}
 
 
 def write_user_credential(name: str, value: str) -> Path:

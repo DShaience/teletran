@@ -1,15 +1,14 @@
-"""Phase 7b: the model-free repo profile (PRD §12.7)."""
+"""The model-free repo profile (PRD §12.7): a map of where to look, never file contents,
+and how far the repo has drifted since the approved brief."""
 
-import asyncio
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from teletran import repo_profile
-from teletran.config import DEFAULT_CONFIG_FILENAME, ProductConfig, save_config
-from teletran.mcp_server.server import build_server
+from helpers import config
+from teletran import ops, repo_profile, views
 from teletran.repo_profile import build_repo_profile
 
 
@@ -175,15 +174,46 @@ def test_doc_detection_handles_camel_case_names_and_prd_files(tmp_path: Path) ->
     assert "ExplanationNotes.md" not in docs
 
 
-def test_repo_profile_resource(product_repo: Path) -> None:
-    save_config(
-        ProductConfig(product_name="Widget", context_docs=["README.md"]),
-        product_repo / DEFAULT_CONFIG_FILENAME,
-    )
-    server = build_server(product_repo)
+# --- drift since the approved brief -------------------------------------------
 
-    contents = list(asyncio.run(server.read_resource("poc-mas://repo-profile")))
-    profile = json.loads(contents[0].content)
 
-    assert profile["total_files"] > 0
-    assert profile["context_docs"] == [{"path": "README.md", "exists": True}]
+def _approve(root: Path) -> None:
+    ops.submit_product_brief(root, what_it_does="x", current_approach="x", direction="x", limitations="x",
+                             constraints="x", sources=["README.md"], domain_tags=["widgets"])
+    ops.approve_product_brief(root)
+
+
+def test_drift_counts_product_changes_but_not_bookkeeping(product_repo: Path) -> None:
+    config(product_repo, "product_name: Widget\nbase_branch: main\n")
+    _approve(product_repo)
+    drift = views.repo_profile(product_repo)["drift_since_brief"]
+    assert drift["commits_since"] == 0, "the approval commit itself is bookkeeping"
+
+    _write(product_repo, "src/widget/model.py", "x = 2\n")
+    _commit(product_repo, "Rework model", "src")
+    _write(product_repo, "poc-results/collector.log", "run\n")
+    _git(product_repo, "add", "-f", "poc-results")
+    _git(product_repo, "commit", "-q", "-m", "Collector run")
+
+    drift = views.repo_profile(product_repo)["drift_since_brief"]
+    assert drift["commits_since"] == 1
+    assert drift["changed_paths"]["shown"] == ["src/widget/model.py"]
+
+
+def test_drift_without_git_says_it_cannot_be_measured(tmp_path: Path) -> None:
+    config(tmp_path)
+    _approve(tmp_path)
+
+    drift = views.repo_profile(tmp_path)["drift_since_brief"]
+
+    assert "can't be measured" in drift["note"] and "commits_since" not in drift
+
+
+@pytest.mark.parametrize(
+    ("recorded", "note"),
+    [("--output=hijack", "isn't a valid commit id"), ("0" * 40, "isn't in this repo's history")],
+)
+def test_drift_refuses_a_recorded_commit_it_cannot_trust(product_repo: Path, recorded: str, note: str) -> None:
+    profile = build_repo_profile(product_repo, brief_version=1, brief_commit=recorded)
+
+    assert note in profile["drift_since_brief"]["note"]

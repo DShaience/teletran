@@ -1,4 +1,6 @@
-"""Phase 8a: GitHub's shared operator budget and the source warning channel.
+"""How each source's query is built, and the quirks of each API it encodes.
+
+GitHub's shared operator budget and the source warning channel came from the Phase 8a trial.
 
 The trial's 422 came from capping tag ORs and exclusion NOTs independently, so a normal
 brief (3 tags, 4+ exclusions) exceeded GitHub's limit of five operators per query and the
@@ -169,3 +171,69 @@ def test_collection_cycle_surfaces_source_warnings(tmp_path: Path) -> None:
     assert "degraded but not failed" in result.warnings[0]
     log = (tmp_path / "poc-results" / "collector.log").read_text(encoding="utf-8")
     assert "WARNING source=stub" in log
+
+
+# --- each source's query syntax ------------------------------------------------
+
+from teletran.collector.sources.arxiv import ArxivSource  # noqa: E402
+from teletran.collector.sources.web import HackerNewsSource  # noqa: E402
+
+EMPTY_ATOM_FEED = '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>'
+
+
+class _TextResponse(_FakeResponse):
+    def __init__(self, text: str) -> None:
+        super().__init__({})
+        self.text = text
+
+
+def _capture(monkeypatch, key: str, response):
+    captured = {}
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        captured.setdefault("params", params)
+        return response
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    return captured
+
+
+def test_github_quotes_phrases_and_searches_names_and_descriptions_only(monkeypatch) -> None:
+    """Regression (first trial): unquoted tags ANDed every bare word; matching readmes
+    pulled in awesome-lists."""
+    captured = _capture(monkeypatch, "q", _FakeResponse({"items": []}))
+
+    GitHubSource().fetch(ProductConfig(product_name="W", domain_tags=["computer vision", "aneuploidy detection"]))
+
+    query = captured["params"]["q"]
+    assert '"computer vision" OR "aneuploidy detection"' in query
+    assert "in:name,description " in query + " " and "readme" not in query
+    assert "created:>" in query and "stars:>=" in query
+
+
+@pytest.mark.parametrize(
+    ("exclusions", "expected"),
+    [
+        (["face recognition"], '(all:"computer vision" OR all:"object detection") ANDNOT all:"face recognition"'),
+        ([], 'all:"computer vision" OR all:"object detection"'),
+    ],
+)
+def test_arxiv_groups_the_or_clause_before_andnot(monkeypatch, exclusions, expected) -> None:
+    captured = _capture(monkeypatch, "search_query", _TextResponse(EMPTY_ATOM_FEED))
+    monkeypatch.setattr("teletran.collector.sources.arxiv.RETRY_DELAY_SECONDS", 0)
+
+    ArxivSource().fetch(ProductConfig(product_name="W", domain_tags=["computer vision", "object detection"],
+                                      exclusions=exclusions))
+
+    assert captured["params"]["search_query"] == expected
+
+
+def test_hacker_news_only_negates_plain_single_words(monkeypatch) -> None:
+    """Algolia returns nothing at all for a quoted negative phrase, which would silently
+    empty the source; phrases and symbols are left to the post-fetch filter."""
+    captured = _capture(monkeypatch, "query", _FakeResponse({"hits": []}))
+
+    HackerNewsSource().fetch(ProductConfig(product_name="W", domain_tags=["computer vision"],
+                                           exclusions=["face recognition", "drones", "real-time", '"quoted"', "C++"]))
+
+    assert captured["params"]["query"] == "computer vision -drones"

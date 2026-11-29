@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from brief_helpers import approve_minimal_brief
+from helpers import approve_minimal_brief
 from teletran import ops
 from teletran.agents.reviewer import candidates_to_review, review_pending
 from teletran.config import DEFAULT_CONFIG_FILENAME, LLMConfig

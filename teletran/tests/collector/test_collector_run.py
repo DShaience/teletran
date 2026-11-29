@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,10 +25,11 @@ class _FailingSource:
         raise RuntimeError("boom")
 
 
-def _candidate(candidate_id: str, title: str) -> Candidate:
+def _candidate(candidate_id: str, title: str, summary: str = "") -> Candidate:
     now = datetime.now(timezone.utc)
     return Candidate(
-        id=candidate_id, title=title, source="https://example.com", first_seen_at=now, last_seen_at=now
+        id=candidate_id, title=title, source="https://example.com", summary=summary,
+        first_seen_at=now, last_seen_at=now,
     )
 
 
@@ -78,3 +80,43 @@ def test_one_failing_source_does_not_block_other_sources(tmp_path: Path) -> None
 
     assert result.new == 1
     assert len(result.errors) == 1
+
+
+def test_the_sources_own_description_reaches_the_ledger(tmp_path: Path) -> None:
+    """Regression (first trial): the summary was discarded, so a reviewer saw only a
+    title next to the agent's score."""
+    source = _StubSource([_candidate("c1", "Some repo", summary="A tool for chromosome imaging")])
+
+    run_collection_cycle(tmp_path, ProductConfig(product_name="Widget"), sources=[source])
+
+    assert list_entries(tmp_path)[0].summary == "A tool for chromosome imaging"
+
+
+def test_a_candidate_whose_id_could_escape_the_ledger_is_skipped(tmp_path: Path) -> None:
+    source = _StubSource([_candidate("../evil", "Bad"), _candidate("good-1", "Fine")])
+
+    result = run_collection_cycle(tmp_path, ProductConfig(product_name="Widget"), sources=[source])
+
+    assert (result.skipped, [e.id for e in list_entries(tmp_path)]) == (1, ["good-1"])
+
+
+@pytest.mark.parametrize(
+    ("exclusion", "summary", "excluded"),
+    [
+        ("face recognition", "Face Recognition API for kiosks", True),
+        ("face recognition", "Interface recognition patterns for UX research", False),  # whole words only
+        ("C++", "A C++ vision library", True),  # a term ending in a symbol still matches
+    ],
+)
+def test_exclusions_filter_after_fetching_as_the_guarantee(tmp_path: Path, exclusion, summary, excluded) -> None:
+    """Query-level negatives only save result slots; this filter is what guarantees an
+    excluded term never reaches the ledger."""
+    config = ProductConfig(product_name="Widget", exclusions=[exclusion])
+    source = _StubSource([_candidate("c1", "candidate", summary=summary)])
+
+    result = run_collection_cycle(tmp_path, config, sources=[source])
+
+    assert result.excluded == (1 if excluded else 0)
+    if excluded:
+        log = (tmp_path / "poc-results" / "collector.log").read_text(encoding="utf-8")
+        assert f"matched exclusion {exclusion!r}" in log
