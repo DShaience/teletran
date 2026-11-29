@@ -341,7 +341,11 @@ sandbox:
   memory: 4g
   cpus: 2
   command_timeout_seconds: 300
-  preapproved_packages: []             # pip packages installable without asking
+  packages: auto                       # auto | ask -- install from PyPI without asking (§14.3)
+  min_package_age_days: 30             # refuse names newer than this (slopsquatting)
+  fetch_domains:                       # downloads from these hosts don't ask
+    [huggingface.co, github.com, objects.githubusercontent.com,
+     zenodo.org, figshare.com, arxiv.org]
 ```
 
 ### 12.2 Candidate and Ledger Entry
@@ -370,8 +374,9 @@ revised plan is a new version, `plan.v2.yaml`, and the reason is recorded).
   `expect_output`, a substring or regex its output must contain
 - `kill_criteria` — conditions under which the attempt should stop early, judged
   by the Evaluator between rounds
-- `dependencies` — packages the plan expects to need, so external-action requests
-  can be anticipated and pre-approved instead of discovered mid-build
+- `dependencies` — packages the plan expects to need, installed before the Builder
+  starts so a missing or invented name surfaces at planning time rather than
+  mid-build
 - `budget_minutes` — at most `builder_budget_minutes`
 
 A plan with no runnable `check` is refused. Signs of oil have to be observable.
@@ -469,31 +474,63 @@ open any file or socket. Only the operating system can enforce the boundary.
 | `list_dir(path)`, `read_file(path, start?, end?)`, `search(pattern, path?)` | Host, against the worktree | Paths resolved (symlinks included) and refused outside the worktree |
 | `write_file(path, content)`, `replace_in_file(path, old, new)` | Host, against the worktree | Same path jail. Whole-file and exact-replace edits only; small models produce broken diffs |
 | `run(command)` | Sandbox | Any command; the container is the boundary. Output truncated to a fixed budget |
-| `request_external_action(kind, detail, why)` | Orchestrator | §14.3 |
+| `install_packages(names)` | Install container | §14.3: automatic, after a PyPI check |
+| `fetch(url)` | Fetch container | §14.3: automatic for `fetch_domains`, otherwise asks |
+| `request_external_action(kind, detail, why)` | Orchestrator | §14.3: anything else that needs the outside world |
 | `finish(summary)` | Orchestrator | Ends the loop and hands over to the Evaluator |
 
 There is no git tool, no network tool, and no tool that reads outside the
 worktree.
 
-### 14.3 External actions need approval
+### 14.3 Reaching outside the sandbox
 
-Anything that reaches outside the sandbox (installing a package, downloading a
-dataset, calling an API) goes through `request_external_action`:
+The Builder's code never gets a network. What it needs from outside, the
+orchestrator fetches for it, in a separate short-lived container that **can reach
+the network but cannot see the repo**: its only mount is the POC's `.deps/`
+(packages) or `.data/` (downloads) directory, which holds nothing worth stealing.
+
+| | Network | Sees the repo |
+|---|---|---|
+| Install / fetch container | yes | no |
+| Builder's sandbox | no | yes |
+
+Exfiltration needs both at once, and neither container has both. Install-time
+code from a package (a `setup.py`, a build hook) runs with a network and nothing
+to leak; the package's own code later runs beside the repo with no way out. That
+is what makes routine work safe without asking a human.
+
+- **Packages install automatically** (`install_packages`, and the plan's
+  `dependencies` before the build starts) as
+  `pip install --target /deps <names>`, in the same image as the sandbox so wheels
+  match. First, each name is looked up on PyPI and refused if it doesn't exist or
+  its first release is newer than `min_package_age_days`. Small models invent
+  plausible package names, and attackers register exactly those names
+  ("slopsquatting"). A refusal goes back to the Builder as a tool error. Every
+  install, with resolved versions, is recorded in the trace and in `report.md`.
+  `sandbox.packages: ask` puts installs back behind approval.
+- **Downloads from `fetch_domains` happen automatically** (`fetch`), into `.data/`.
+  A URL is different from a package name: it is an arbitrary outbound message, and
+  a model steered by a hostile abstract could hide repo contents in a query string.
+  So the default list holds only hosts whose request logs an attacker can't read
+  (not `github.io`, for instance, and not URL shorteners).
+- **Everything else asks**: a download from any other host, or anything that
+  needs the network while the code runs, such as calling an API.
+
+The ask path:
 
 1. The request is written to `poc-results/approvals/` and the POC moves to
    `awaiting-approval`. LangGraph's `interrupt()` suspends that POC's graph thread;
    other POCs carry on.
 2. A human runs `teletran approvals` to list requests and `teletran approve <id>`
    or `teletran deny <id> --reason ...` to decide.
-3. On approval, the orchestrator performs the action itself, outside the
-   Builder's control, in a separate short-lived container with network access
-   whose only writable mount is the worktree's `.deps/` directory (for example,
-   `pip install --target /work/.deps <package>`). The next run resumes the Builder
-   with the result. A denial resumes it with the reason.
+3. On approval, the orchestrator performs the action in the same repo-blind
+   container. The next run resumes the Builder with the result; a denial resumes
+   it with the reason.
 
-Packages listed in `sandbox.preapproved_packages`, or in the plan's
-`dependencies` when every one of them is on that list, are installed without
-asking.
+Runtime network access (an API the POC calls while it runs) can't be made
+repo-blind, because the code making the call is the code that sees the repo. It
+stays behind approval in every mode, and an approved request grants a single
+named host for that POC only.
 
 ### 14.4 Budgets and kill criteria
 
@@ -669,8 +706,9 @@ harness work, as the cheapest stability measure available.
 - **Untrusted content reaches the model.** Candidate titles and abstracts come
   from the internet and are placed into prompts. They are delimited and labelled
   as data in every prompt. The real protection is structural: the Reviewer can
-  only write a score or a dismissal, and the Builder can only reach the outside
-  through approval, so an injected instruction has nowhere useful to go.
+  only write a score or a dismissal, and the Builder's only routes outside are a
+  repo-blind install/fetch container or a human's approval (§14.3), so an injected
+  instruction has nowhere useful to go.
 - Teletran's own commits stage explicit paths only.
 
 ## 22. Open Assumptions & Risks

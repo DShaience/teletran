@@ -63,7 +63,8 @@ teletran/
       prompts/            # one prompt template per role, plain text
     sandbox/
       docker.py           # container lifecycle, exec with timeout, limits
-      tools.py            # Builder tools: path jail, run, request_external_action
+      tools.py            # Builder tools: path jail, run, install, fetch, approvals
+      pypi.py             # package existence and age check (PRD §14.3)
     orchestrator/
       graph.py            # the LangGraph cycle graph and POC subgraph
       selector.py         # deterministic selection policy (PRD §8)
@@ -144,10 +145,13 @@ whose output Teletran can already check mechanically.
   verified by tests that a write outside `/work` and an outbound request both
   fail), the Builder tools with their path jail, the Builder tool loop as a
   subgraph with one checkpoint per step, orchestrator commits to the POC branch,
-  the step/time/loop limits, and the approval queue through `interrupt()`:
-  `teletran approvals`, `approve`, `deny`. `state.py`, `run-state.json` and
-  `start_build_checkpoint` are retired. *Demoable:* a greenlit POC builds in its
-  worktree, asks to install a package, waits, is approved, and resumes.
+  the step/time/loop limits, the repo-blind install/fetch container with its PyPI
+  existence-and-age check (PRD §14.3), and the approval queue through
+  `interrupt()`: `teletran approvals`, `approve`, `deny`. `state.py`,
+  `run-state.json` and `start_build_checkpoint` are retired. *Demoable:* a greenlit
+  POC builds in its worktree, installs a package without asking, is refused an
+  invented package name, asks to download from an unlisted host, waits, is
+  approved, and resumes.
 - **13g — Evaluator and reports.** Run each success check in the sandbox, collect
   exit codes and output excerpts, show the Evaluator the checks' results and the
   diff of files they touch, take a schema-constrained verdict, loop back to the
@@ -198,8 +202,11 @@ can quantify, or about twenty completed outcomes.
 - **LangGraph for execution state only**, never for the ledger. Its checkpointer
   replaces `run-state.json`; its `interrupt()` is the approval queue; its state
   history is replay.
-- **Builder isolation by Docker**, with no git tool and approval for anything
-  external (PRD §14). Verified on the reference machine.
+- **Builder isolation by Docker**, with no git tool (PRD §14). Verified on the
+  reference machine. Packages and allow-listed downloads arrive through a second
+  container with a network and no view of the repo, so routine installs don't ask
+  (decided 2026-11-29, replacing per-install approval); other external access
+  asks.
 - **Reference backend:** llama.cpp router at `http://localhost:8080/v1`, model
   `teletran-gemma26` (Gemma 4 26B-A4B, Q6_K_XL, 64k context, one slot).
   Structured output and tool calling both verified. Thinking must be budgeted for

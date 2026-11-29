@@ -36,8 +36,10 @@ first.
     `run-state.json`, its `interrupt()` is the approval queue, and its state
     history is replay.
   - *An enforced sandbox:* the Builder runs in Docker with no network, a
-    read-only root and only its worktree mounted, has no git tool, and asks for
-    approval before anything external. Verified on the reference machine.
+    read-only root and only its worktree mounted, and has no git tool. Verified on
+    the reference machine. Packages and downloads from listed hosts come through a
+    second container that has a network but can't see the repo, so routine
+    installs need no approval; anything else asks.
   - *Observability as a requirement:* every prompt, response, reasoning trace and
     tool call goes to a JSONL trace per run.
   - Verified against the reference backend (Gemma 4 26B-A4B on llama.cpp):

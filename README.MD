@@ -27,7 +27,9 @@ The loop, run by specialist agents:
 4. **Plan**: write the hypothesis and the success test *before* building: the
    commands whose output will show "signs of oil".
 5. **Build**: implement the plan in its own branch, inside a Docker sandbox with
-   no network. Anything that needs to reach outside waits for a human's approval.
+   no network. Packages and downloads from trusted hosts are fetched for it by a
+   separate container that can't see the repo; anything else waits for a human's
+   approval.
 6. **Evaluate and report**: run the success test, judge the result against it,
    and keep the outcome (pass, fail or inconclusive) as durable memory,
    independent of the experimental code.
