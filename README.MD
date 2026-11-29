@@ -61,5 +61,5 @@ quickstart. The full design lives in two documents in [`teletran/`](teletran/):
 
 If you're picking this up for the first time, the two docs above are the
 best starting point — read `MultiPOCAgent.prd` first for the why and how,
-then `ImplementationPlan.prd` for the build plan. Feedback on either is very
-welcome, especially before real code lands.
+then `ImplementationPlan.prd` for the build plan. Then follow the quickstart in
+[`teletran/README.md`](teletran/README.md) to run it against a repo.

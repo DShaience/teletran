@@ -4,8 +4,8 @@ The Teletran package: a stateful [MCP](https://modelcontextprotocol.io) server
 plus a model-free scheduled Collector. It never calls an AI model itself --
 the reasoning (scoring candidates, judging outcomes, writing code) is done by
 whatever MCP-capable agent you already run (Claude Code, etc.) against your
-own subscription. See [`../MultiPOCAgent.prd`](../MultiPOCAgent.prd) for the
-full design and [`../ImplementationPlan.prd`](../ImplementationPlan.prd) for
+own subscription. See [`MultiPOCAgent.prd`](MultiPOCAgent.prd) for the
+full design and [`ImplementationPlan.prd`](ImplementationPlan.prd) for
 how it's built.
 
 ## Install
@@ -104,7 +104,7 @@ teletran configure          # prompts, hiding what you type
 teletran configure --show   # what's set, where it came from, what's missing
 ```
 
-That writes to a per-user file (`%APPDATA%	eletran` on Windows,
+That writes to a per-user file (`%APPDATA%\teletran` on Windows,
 `~/.config/teletran` elsewhere), so one key serves every repo you watch and
 rotating it is one edit rather than three. Nothing is echoed, so a key never
 lands in shell history or a terminal buffer.
@@ -187,10 +187,9 @@ sources:
   github:
     min_stars: 0          # a niche field has no 25-star repos
     recency_days: 365
+    min_summary_chars: 1  # a repo with no description can't be scored
   europepmc:
     max_results: 10       # the first run backfills a whole window
-  github:
-    min_summary_chars: 1  # a repo with no description can't be scored
 ```
 
 Every run reports how many candidates arrived with no description at all.
@@ -319,8 +318,8 @@ rest.
 
 ## Status
 
-Phases 0-12 of the implementation plan are complete: data layer, all four
-Collector sources, the MCP server, branch/build/resume machinery, a polish pass
+Phases 0-12 of the implementation plan are complete: data layer, the first
+four Collector sources (GitHub, arXiv, repo issues, Hacker News), the MCP server, branch/build/resume machinery, a polish pass
 (schema-version checking, this README), fixes from the first live trial, and
 the Product Brief (repo profile, approval gate, relevance gate, grounded
 scores, staleness and drift), and source hardening (GitHub's operator budget,
