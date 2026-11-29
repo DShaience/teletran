@@ -117,3 +117,59 @@ def find_run(repo_root: Path, run_id: str) -> Optional[Path]:
         return runs[-1] if runs else None
     matches = [p for p in runs if p.stem == run_id] or [p for p in runs if p.stem.startswith(run_id)]
     return matches[0] if len(matches) == 1 else None
+
+
+# --------------------------------------------------------------------------- reading
+
+
+def _one_line(text: str, limit: int) -> str:
+    flat = " ".join(str(text).split())
+    return flat if len(flat) <= limit else flat[: limit - 3] + "..."
+
+
+def format_event(event: dict[str, Any], full: bool = False) -> list[str]:
+    """Human-readable lines for one event: a timeline by default, everything with full."""
+    kind = event.get("kind")
+    ts = str(event.get("ts", ""))[11:19]
+    who = event.get("role") or ""
+    subject = f" [{event['candidate_id']}]" if event.get("candidate_id") else ""
+    if kind == LLM_REQUEST:
+        if not full:
+            return []
+        lines = [f"{ts} {who}{subject} -> model {event.get('model')} "
+                 f"(thinking={'on' if event.get('thinking') else 'off'}, max_tokens={event.get('max_tokens')})"]
+        for message in event.get("messages") or []:
+            lines.append(f"    [{message.get('role')}] {message.get('content') or ''}")
+        return lines
+    if kind == LLM_RESPONSE:
+        usage = event.get("usage") or {}
+        calls = ", ".join(c.get("name", "?") for c in event.get("tool_calls") or [])
+        head = (f"{ts} {who}{subject} model {event.get('elapsed_seconds')}s, "
+                f"{usage.get('prompt_tokens', '?')} in / {usage.get('completion_tokens', '?')} out"
+                + (f", thought {len(event.get('reasoning') or '')} chars" if event.get("reasoning") else "")
+                + (f" -> {calls}" if calls else ""))
+        lines = [head]
+        if full and event.get("reasoning"):
+            lines.append("    reasoning: " + event["reasoning"])
+        if event.get("content"):
+            lines.append("    answer: " + (event["content"] if full else _one_line(event["content"], 160)))
+        return lines
+    if kind == TOOL_CALL:
+        args = json.dumps(event.get("arguments"), ensure_ascii=False) if event.get("arguments") is not None \
+            else f"<invalid JSON: {event.get('raw_arguments')}>"
+        return [f"    call {event.get('tool')}({args if full else _one_line(args, 120)})"]
+    if kind == TOOL_RESULT:
+        result = event.get("result") or {}
+        text = result.get("text", "")
+        size = f"{result.get('length', len(text))} chars"
+        if full:
+            return [f"    result ({size}):", *("      " + line for line in text.splitlines())]
+        return [f"    -> {_one_line(text, 120)} ({size})"]
+    if kind in (LLM_ERROR, OPS_ERROR, ERROR):
+        return [f"{ts} {who}{subject} ! {kind}: {event.get('error')}"]
+    if kind == NOTE:
+        return [f"{ts} {who}{subject} note to model: {event.get('text') if full else _one_line(event.get('text', ''), 140)}"]
+    if kind == TRANSITION:
+        details = {k: v for k, v in event.items() if k not in ("ts", "run_id", "kind", "role", "candidate_id", "stage")}
+        return [f"{ts} {who}{subject} == {event.get('stage')} {details if details else ''}".rstrip()]
+    return [f"{ts} {kind}: {_one_line(json.dumps(event, default=str), 160)}"]

@@ -246,7 +246,7 @@ moves into explicit, enforced limits:
 **No candidate can be scored until a human-approved Product Brief exists**, and
 the ops layer refuses scores otherwise.
 
-1. **Profile.** `teletran brief` starts the Profiler. It reads the repo profile
+1. **Profile.** `teletran brief draft` starts the Profiler. It reads the repo profile
    (§12.7), opens the files it points at through read-only tools, and builds a
    picture of the product.
 2. **Interview.** Where the repo leaves real gaps (goals, what "impactful" means,
@@ -683,7 +683,7 @@ harness work, as the cheapest stability measure available.
   `.env`, `traces/` and `.state/`, and `.env.example`
 - `teletran configure` — per-user credentials (unchanged)
 - `teletran llm check` — backend health check (§17)
-- `teletran brief` / `teletran brief approve` — the Product Brief (§8.1)
+- `teletran brief draft` / `show` / `approve` — the Product Brief (§8.1)
 - `teletran collect` — the model-free Collector alone (unchanged)
 - `teletran run` — one full cycle: collect, review, select, and advance POCs.
   This is what a scheduler calls

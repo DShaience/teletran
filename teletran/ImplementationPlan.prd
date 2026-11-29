@@ -130,7 +130,7 @@ whose output Teletran can already check mechanically.
   `teletran trace`. *Demoable:* `teletran run` on a repo with an approved brief
   scores its pending candidates unattended, and `teletran trace` shows each
   prompt, the reasoning and the result.
-- **13d — Profiler.** `teletran brief`: the Profiler's read-only tool loop over
+- **13d — Profiler.** *(done)* `teletran brief draft`: the Profiler's read-only tool loop over
   the repo, terminal interview per `brief.interview`, a structured draft through
   ops. `teletran brief approve` and `teletran brief show`. *Demoable:* a new repo
   goes from `init` to an approved brief without an external agent.

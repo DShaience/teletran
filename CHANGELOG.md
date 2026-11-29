@@ -7,6 +7,24 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **Phase 13d — the Profiler, and `teletran trace`.** `teletran brief draft`
+  runs the first agent: a bounded tool loop over read-only repo tools (`list_dir`,
+  `read_file`, `search`, all held inside the repo, with `.git` and secrets files
+  refused), `ask_human` for a terminal interview per `brief.interview`, and
+  `submit_brief`, which goes through ops and is refused if it cites a source the
+  Profiler never opened. Interview answers are recorded verbatim. `brief show`
+  and `brief approve` complete the gate. The tool loop, which the Builder will
+  reuse, caps steps, nudges a model that answers in prose, warns on three
+  identical calls in a row and near the context or step limit, and holds every
+  note until the tool results are in, because a message wedged between a tool
+  call and its result breaks the chat template. `teletran trace` prints a run as a
+  timeline, or with `--full`, every prompt, reasoning trace and tool result.
+  - First live run, on a local clone of the T4C aneuploidy repo with no
+    interview: 13 steps in 2 min 42 s, 10 files read, peak context 38k of 64k
+    tokens, and a draft naming the actual stack (Cellpose-SAM, Trackastra, AWS
+    Batch on A10G) and the repo's own open problems. Its exclusions were too broad
+    ("deep learning for medical imaging" would have filtered out the most
+    relevant work), so the prompt now explains that exclusions are a hard filter.
 - **Phase 13b — the LLM client and run traces.** `llm/client.py` calls any
   OpenAI-compatible endpoint with `httpx` directly, so the traced request is the
   request sent. It sends a Pydantic model's schema as `response_format` and

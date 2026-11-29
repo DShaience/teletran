@@ -224,6 +224,99 @@ def configure(
     typer.echo("A real environment variable, or a repo .env, still overrides it.")
 
 
+brief_app = typer.Typer(help="The Product Brief every score is grounded in (PRD §8.1).")
+app.add_typer(brief_app, name="brief")
+
+
+def _require_config(repo_root: Path) -> None:
+    if not (repo_root / DEFAULT_CONFIG_FILENAME).exists():
+        typer.echo(f"No {DEFAULT_CONFIG_FILENAME} found at {repo_root} -- run 'teletran init' first.")
+        raise typer.Exit(code=1)
+
+
+@brief_app.command("draft")
+def brief_draft(
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+    no_interview: bool = typer.Option(False, "--no-interview", help="Don't ask questions, whatever brief.interview says."),
+) -> None:
+    """Run the Profiler: it reads the repo, asks you about what the repo leaves unclear,
+    and drafts the Product Brief for you to review."""
+    from .agents.profiler import run_profiler
+    from .brief import render_markdown
+    from .llm import LLMClient, LLMError
+    from .trace import Tracer
+
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    load_credentials(repo_root)
+    config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
+    tracer = Tracer.for_run(repo_root)
+    client = LLMClient(config.llm, tracer)
+
+    def ask(question: str) -> str:
+        typer.echo("")
+        typer.echo(f"Profiler asks: {question}")
+        return typer.prompt("Your answer (Enter to skip)", default="", show_default=False)
+
+    typer.echo(f"Profiling {repo_root} with {config.llm.for_role('profiler').model} ...")
+    typer.echo(f"Trace: {tracer.path}")
+    try:
+        result = run_profiler(repo_root, client, tracer, ask=None if no_interview else ask)
+    except LLMError as exc:
+        typer.echo(f"! the model call failed: {exc}")
+        raise typer.Exit(code=1)
+
+    typer.echo("")
+    typer.echo(f"{result.steps} step(s); read {len(result.files_read)} file(s); asked {len(result.questions)} question(s).")
+    if result.draft is None:
+        typer.echo(f"! No brief was submitted: {result.stop_reason}.")
+        typer.echo(f"  See the trace for what happened: teletran trace --path {path} last")
+        raise typer.Exit(code=1)
+    typer.echo("")
+    typer.echo(render_markdown(result.draft))
+    typer.echo(f"Draft v{result.draft.brief_version} saved. Review it, then run: teletran brief approve --path {path}")
+    typer.echo("To try again instead, run 'teletran brief draft' again; it replaces this draft.")
+
+
+@brief_app.command("show")
+def brief_show(
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+) -> None:
+    """Print the current draft if there is one, otherwise the approved brief."""
+    from .brief import current_draft, latest_approved, render_markdown
+
+    repo_root = path.resolve()
+    shown = current_draft(repo_root) or latest_approved(repo_root)
+    if shown is None:
+        typer.echo("There is no Product Brief yet. Run: teletran brief draft")
+        raise typer.Exit(code=1)
+    typer.echo(render_markdown(shown))
+
+
+@brief_app.command("approve")
+def brief_approve(
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+    notes: str = typer.Option("", "--notes", help="Anything worth recording with the approval."),
+) -> None:
+    """Approve the current draft. Writes its search terms into poc-mas.yaml, unlocks
+    scoring, and commits both together."""
+    from . import ops
+
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    try:
+        result = ops.approve_product_brief(repo_root, notes)
+    except ops.OpsError as exc:
+        typer.echo(f"! {exc}")
+        raise typer.Exit(code=1)
+    typer.echo(f"Approved Product Brief v{result.brief.brief_version}. Scoring is unlocked.")
+    for name, values in result.changes.items():
+        typer.echo(f"  {name}: {values['before']} -> {values['after']}")
+    if result.stale_ids:
+        typer.echo(f"  {len(result.stale_ids)} earlier score(s) are now stale and will be re-scored.")
+    typer.echo(f"  {result.commit_status}")
+
+
 llm_app = typer.Typer(help="The local model every agent runs on (PRD §17).")
 app.add_typer(llm_app, name="llm")
 
@@ -318,7 +411,42 @@ def _speed(reply) -> str:
     return ", ".join(parts)
 
 
+@app.command()
+def trace(
+    run: str = typer.Argument("last", help="Run id, a unique prefix of one, or 'last'."),
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-results/."),
+    candidate: str = typer.Option("", "--candidate", help="Only events about this candidate id."),
+    full: bool = typer.Option(False, "--full", help="Show prompts, reasoning and full tool results."),
+    list_runs_: bool = typer.Option(False, "--list", help="List recorded runs and stop."),
+) -> None:
+    """Show what a run did: every model call, tool call and refusal, in order."""
+    from .trace import find_run, format_event, list_runs, read_trace
+
+    repo_root = path.resolve()
+    if list_runs_:
+        for run_path in list_runs(repo_root):
+            typer.echo(run_path.stem)
+        return
+    found = find_run(repo_root, run)
+    if found is None:
+        typer.echo(f"No unique run matches {run!r}. Use --list to see recorded runs.")
+        raise typer.Exit(code=1)
+    typer.echo(f"Run {found.stem}")
+    for event in read_trace(found):
+        if candidate and event.get("candidate_id") != candidate:
+            continue
+        for line in format_event(event, full=full):
+            typer.echo(line)
+
+
 def main() -> None:
+    # Briefs, traces and model output are UTF-8; a Windows console defaults to a legacy
+    # code page and would print an em dash as a replacement character.
+    import sys
+
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     app()
 
 
