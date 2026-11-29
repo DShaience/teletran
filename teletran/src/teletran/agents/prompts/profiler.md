@@ -36,14 +36,13 @@ You have at most {max_steps} tool calls. Spend most of them reading.
   literature search and similar. Make them specific to this product's niche, not its
   broad field: "mitotic figure detection in time-lapse microscopy" finds relevant work;
   "computer vision" or "deep learning" finds noise. Use short phrases of 2 to 6 words.
-- `exclusions`: words or short phrases for work that should never be suggested.
-  This is a HARD FILTER: any paper or repository whose title or abstract contains one
-  of these phrases is dropped without being read. Only list terms whose presence
-  means the work is certainly irrelevant to this product, typically a neighbouring
-  field that shares vocabulary (for a microscopy product, perhaps "satellite imagery"
-  or "autonomous driving"). Never list the product's own field or a broader field
-  that contains it, such as "medical imaging" or "deep learning": that would delete
-  the most relevant work. An empty list is better than a wrong one.
+- `exclusions`: a HARD FILTER. Any paper or repository whose title or abstract
+  contains one of these phrases is dropped without being read. **Leave this list
+  empty** unless the owner named something to exclude, or the repo states the product
+  must avoid it. Never list the product's own field, or any broader field that
+  contains it: that would delete the most relevant work. A preference ("low
+  priority", "less interesting") is not an exclusion; put it in `constraints` so it
+  shapes scoring instead.
 - `known_gaps`: specific problems or missing capabilities a new technique could fix.
 - `known_constraints`: short statements of hard constraints, e.g. "CPU-only inference".
 - `interview_notes`: what you learned from the human. Leave it empty if you asked
