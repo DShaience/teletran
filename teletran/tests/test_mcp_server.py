@@ -185,7 +185,7 @@ def test_run_collector_tool_invokes_collection_cycle(tmp_path: Path, monkeypatch
         assert root == repo_root
         return _StubResult()
 
-    monkeypatch.setattr("teletran.mcp_server.tools.run_collection_cycle", fake_run_collection_cycle)
+    monkeypatch.setattr("teletran.ops.run_collection_cycle", fake_run_collection_cycle)
 
     result = asyncio.run(_call_tool(server, "run_collector", {}))
 

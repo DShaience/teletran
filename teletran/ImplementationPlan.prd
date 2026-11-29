@@ -105,13 +105,14 @@ unattended Builder) comes after everything it depends on is proven. The Reviewer
 comes first among the agents because it is the most bounded LLM role and the one
 whose output Teletran can already check mechanically.
 
-- **13a — Operations layer.** Move the logic out of `mcp_server/tools.py` and
-  `resources.py` into `ops.py` and `views.py` as plain functions that return typed
-  results and raise a typed `OpsError` carrying the message a caller shows a model.
-  The MCP tools become thin adapters that catch `OpsError` and return its
-  message, so behaviour is unchanged and the existing 321 tests pass untouched.
-  New tests call ops directly. *Demoable:* the full test suite, plus a script
-  that triages a candidate without MCP.
+- **13a — Operations layer.** *(done)* Move the logic out of `mcp_server/tools.py`
+  and `resources.py` into `ops.py` and `views.py` as plain functions that return
+  typed results and raise a typed `OpsError` carrying the message a caller shows a
+  model. The MCP tools become thin adapters that catch `OpsError` and return its
+  message, so behaviour is unchanged: the existing 321 tests pass, with one
+  monkeypatch retargeted from the tools module to `ops`. New tests call ops
+  directly. *Demoable:* the full test suite, including `test_ops.py`, which
+  triages candidates without MCP.
 - **13b — LLM client and traces.** `llm/client.py`: chat completions over
   `httpx`, `json_schema` output from a Pydantic model, `tools`, a per-role thinking
   toggle, transient-error retry (including the empty body a llama.cpp router

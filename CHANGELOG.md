@@ -7,6 +7,15 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **Phase 13a — the operations layer.** Every rule the MCP tools enforced (the
+  brief gate, the 1–5 scale, the relevance gate, reference checks, scoreable
+  statuses, id validation, the base-branch commit guard) now lives in `ops.py` as
+  plain functions that return typed results and raise `OpsError` with a message fit
+  to show a model. The read side moved the same way into `views.py`. The MCP tools
+  and resources are now adapters of a few lines each, kept until Phase 13h so
+  revision-1 clients keep working. Behaviour is unchanged: the existing 321 tests
+  pass, with one monkeypatch retargeted, and `test_ops.py` adds 12 tests that call
+  ops directly.
 - **PRD revision 2: a multi-agent system on a local model replaces MCP.**
   Teletran stops being a server an external agent drives and becomes the agent
   system itself, with Profiler, Scout, Reviewer, Planner, Builder and Evaluator
