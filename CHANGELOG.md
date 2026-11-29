@@ -7,6 +7,24 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **Phase 13c — the Reviewer, `teletran run` and `teletran status`.** `run`
+  collects, then reviews every pending candidate and every score that predates
+  the current brief, unattended, and commits the ledger once at the end. Each
+  review is one schema-constrained call whose analysis field comes before the
+  numbers, because with thinking off that field is the only reasoning the model
+  does. The result goes through ops; a refusal, such as a citation that doesn't
+  resolve, is shown to the model once, and a second refusal leaves the candidate
+  pending for the next run. Re-scores don't offer dismissal, since ops allows
+  dismissal only from pending. Candidate text is fenced and labelled untrusted.
+  `status` shows the brief, the ledger by status and the ranked table.
+  LangGraph is deferred to 13f: collect → review is a straight line whose resume
+  point is the ledger, so a graph would add nothing yet.
+  - Smoke run on a shallow copy of the T4C clone: 21 fetched, 14 new, 8 reviewed in
+    2 min 11 s with no failures (4 dismissed with sensible reasons, 3 scored, 1
+    watched). The top pick, a lineage tracker with expert-correctable divisions,
+    was matched to the repo's own "heuristic false-mitosis filter" gap. The run
+    also showed model calls weren't tagged with their candidate, so
+    `trace --candidate` missed them; fixed.
 - **Phase 13d — the Profiler, and `teletran trace`.** `teletran brief draft`
   runs the first agent: a bounded tool loop over read-only repo tools (`list_dir`,
   `read_file`, `search`, all held inside the repo, with `.git` and secrets files

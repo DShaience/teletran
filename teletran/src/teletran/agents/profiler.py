@@ -92,6 +92,8 @@ def run_profiler(
     interview = config.brief.interview if ask is not None else "off"
     max_steps = settings.max_steps or 30
     tracer = tracer.bind(role=ROLE)
+    if hasattr(client, "with_tracer"):
+        client = client.with_tracer(tracer)
     reader = RepoReader(repo_root)
     transcript: list[tuple[str, str]] = []
 

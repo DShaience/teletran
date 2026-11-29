@@ -121,8 +121,11 @@ whose output Teletran can already check mechanically.
   format from PRD §18. Config gains the `llm:` section. `teletran llm check`.
   *Demoable:* `teletran llm check` against the local server reports the model, a
   valid structured reply, a valid tool call, and the timings, and writes a trace.
-- **13c — Orchestrator skeleton and the Reviewer.** `orchestrator/` with the
-  SQLite checkpointer and a cycle graph of collect → review. The Reviewer: one
+- **13c — The Reviewer and `teletran run`.** *(done; LangGraph deferred to 13f)*
+  Collect → review is a straight line whose resume point is the ledger itself (an
+  unreviewed candidate is still `pending`), so it runs as plain Python. LangGraph
+  arrives with the first stage that needs a checkpoint and a pause: the Builder.
+  The Reviewer: one
   call per pending or stale candidate, its context built from the brief, rubric,
   candidate and provenance, its output either a dismissal or a grounded score.
   An ops refusal (a 404 reference, an out-of-range value) is returned to the model
@@ -141,7 +144,8 @@ whose output Teletran can already check mechanically.
   `plan_path` replaces `prd_path`; schema 4 → 5. `teletran greenlight`, `reject`,
   `pause`, `resume`. *Demoable:* a run selects the top candidate within the caps
   and stores a plan whose checks are commands.
-- **13f — Sandbox and Builder.** `sandbox/docker.py` (the isolation in PRD §14.1,
+- **13f — Sandbox, Builder and the orchestrator.** `orchestrator/` with the SQLite
+  checkpointer and the POC graph; `sandbox/docker.py` (the isolation in PRD §14.1,
   verified by tests that a write outside `/work` and an outbound request both
   fail), the Builder tools with their path jail, the Builder tool loop as a
   subgraph with one checkpoint per step, orchestrator commits to the POC branch,

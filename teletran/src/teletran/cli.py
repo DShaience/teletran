@@ -224,6 +224,98 @@ def configure(
     typer.echo("A real environment variable, or a repo .env, still overrides it.")
 
 
+@app.command()
+def run(
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+    collect_first: bool = typer.Option(True, "--collect/--no-collect", help="Run the Collector before reviewing."),
+    limit: int = typer.Option(0, "--limit", help="Review at most this many candidates (0 = all due)."),
+) -> None:
+    """One unattended cycle: collect, then review every pending candidate (and any whose
+    score predates the current brief). Building arrives in later phases."""
+    from . import ops
+    from .agents.reviewer import review_pending
+    from .llm import LLMClient
+    from .trace import TRANSITION, Tracer
+
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    load_credentials(repo_root)
+    config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
+    tracer = Tracer.for_run(repo_root)
+    typer.echo(f"Run {tracer.run_id}")
+
+    if collect_first:
+        tracer.event(TRANSITION, stage="collect_start")
+        collected = ops.run_collector(repo_root)
+        tracer.event(TRANSITION, stage="collect_end", fetched=collected.fetched, new=collected.new,
+                     errors=collected.errors, warnings=collected.warnings)
+        typer.echo(f"Collected: {collected.new} new of {collected.fetched} fetched"
+                   + (f", {len(collected.errors)} source error(s)" if collected.errors else ""))
+        for error in collected.errors:
+            typer.echo(f"  ! {error}")
+
+    client = LLMClient(config.llm, tracer)
+    marks = {"scored": "+", "watching": "~", "dismissed": "-", "failed": "!"}
+
+    def show(outcome) -> None:
+        typer.echo(f"  {marks[outcome.action]} {outcome.action:9} {outcome.candidate_id}: {outcome.detail}")
+
+    try:
+        result = review_pending(repo_root, client, tracer, limit=limit or None, on_outcome=show)
+    except ops.OpsError as exc:
+        typer.echo(f"! {exc}")
+        raise typer.Exit(code=1)
+
+    typer.echo(
+        f"Reviewed {len(result.outcomes)}: {result.count('scored')} scored, "
+        f"{result.count('watching')} to the watch list, {result.count('dismissed')} dismissed, "
+        f"{result.count('failed')} failed" + (f"; {result.remaining} still due" if result.remaining else "")
+    )
+    commit = ops.commit_ledger(repo_root, f"run {tracer.run_id}")
+    if commit.committed_anything:
+        typer.echo(f"Ledger: {commit.commit_status}")
+    typer.echo(f"Trace: teletran trace --path {path} {tracer.run_id}")
+
+
+@app.command()
+def status(
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+    top: int = typer.Option(10, "--top", help="How many ranked candidates to show."),
+) -> None:
+    """Where things stand: the brief, the ledger by status, and the ranked table."""
+    from collections import Counter
+
+    from . import views
+    from .brief import current_draft, latest_approved
+    from .ledger import list_entries
+    from .trace import list_runs
+
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    approved, draft = latest_approved(repo_root), current_draft(repo_root)
+    typer.echo(f"Brief: {'v%d approved' % approved.brief_version if approved else 'none approved'}"
+               + (f"; draft v{draft.brief_version} awaiting review" if draft else ""))
+    counts = Counter(entry.status.value for entry in list_entries(repo_root))
+    typer.echo("Ledger: " + (", ".join(f"{n} {s}" for s, n in counts.most_common()) or "empty"))
+
+    ranked = views.ranked_table(repo_root)
+    if ranked:
+        typer.echo("")
+        typer.echo(f"Ranked ({len(ranked)}):")
+        for row in ranked[:top]:
+            score = row["score_history"][-1]["score"]
+            stale = " (stale)" if row["stale"] else ""
+            typer.echo(f"  {score['weighted_total']:5.2f}  r{score['relevance']:g} i{score['impact']:g} "
+                       f"f{score['feasibility']:g} t{score['time_to_signal']:g}  {row['id']}{stale}")
+            typer.echo(f"         {row['title'][:90]}")
+    watching = views.watch_list(repo_root)
+    if watching:
+        typer.echo(f"Watch list: {len(watching)} below the relevance gate")
+    runs = list_runs(repo_root)
+    if runs:
+        typer.echo(f"Last run: {runs[-1].stem}  (teletran trace --path {path} last)")
+
+
 brief_app = typer.Typer(help="The Product Brief every score is grounded in (PRD §8.1).")
 app.add_typer(brief_app, name="brief")
 

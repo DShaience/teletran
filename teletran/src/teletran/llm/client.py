@@ -118,6 +118,14 @@ class LLMClient:
 
     # ------------------------------------------------------------------ public
 
+    def with_tracer(self, tracer: Tracer) -> "LLMClient":
+        """The same client and connection, tracing with extra context (a candidate id),
+        so `teletran trace --candidate` finds the model calls made about it."""
+        clone = object.__new__(LLMClient)
+        clone.__dict__.update(self.__dict__)
+        clone.tracer = tracer
+        return clone
+
     def list_models(self, base_url: Optional[str] = None) -> list[str]:
         url = f"{(base_url or self.config.base_url).rstrip('/')}/models"
         response = self._send(lambda: self._http.get(url, headers=self._headers), what="list models")
