@@ -55,6 +55,7 @@ class RepoReader:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
         self.files_read: list[str] = []
+        self._chunks_shown: set[tuple[str, int]] = set()
 
     def _rel(self, path: Path) -> str:
         return path.relative_to(self.root).as_posix() or "."
@@ -106,6 +107,11 @@ class RepoReader:
         start = max(int(args.get("start_line") or 1), 1)
         end = min(start + MAX_READ_LINES - 1, len(lines))
         rel = self._rel(target)
+        if (rel, start) in self._chunks_shown:
+            # Seen live: the model re-read an 18k-character file it already had, and the
+            # wasted context is what pushed it past where it reasons well.
+            return f"{rel} (from line {start}) is already in this conversation above; use that copy."
+        self._chunks_shown.add((rel, start))
         if rel not in self.files_read:
             self.files_read.append(rel)
         body = "\n".join(f"{n:>5}  {lines[n - 1]}" for n in range(start, end + 1))

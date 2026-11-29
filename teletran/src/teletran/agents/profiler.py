@@ -28,7 +28,8 @@ INTERVIEW_INSTRUCTIONS = {
         "Where the repo leaves a real gap (the product's goals, what would count as "
         "impactful, constraints that aren't written down), ask the human with "
         "`ask_human`. Only ask what the repo can't tell you, and at most {max_questions} "
-        "questions. Read first, ask after."
+        "questions. Ask once you have read the README and the main docs, before reading "
+        "code in depth: the answers tell you which code matters."
     ),
     "always": (
         "After reading, ask the human {max_questions_low} to {max_questions} questions "
@@ -59,7 +60,7 @@ def _system_prompt(interview: str, max_steps: int) -> str:
     )
 
 
-def _opening_message(repo_root: Path) -> str:
+def _opening_message(repo_root: Path, prior_interview: Optional[list[tuple[str, str]]] = None) -> str:
     config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
     profile = json.dumps(views.repo_profile(repo_root), ensure_ascii=False, indent=1)
     if len(profile) > MAX_PROFILE_CHARS:
@@ -76,6 +77,12 @@ def _opening_message(repo_root: Path) -> str:
             "revision: check what has changed, and keep what is still true.\n"
             + brief.render_markdown(existing)
         )
+    if prior_interview:
+        parts.append(
+            "You already interviewed the product's owner. Their answers outrank anything the "
+            'repo implies; use them, and add "interview" to sources.\n\n'
+            + "\n\n".join(f"Q: {q}\nA: {a}" for q, a in prior_interview)
+        )
     parts.append("Repo map (where to look, not file contents):\n" + profile)
     return "\n\n".join(parts)
 
@@ -86,10 +93,14 @@ def run_profiler(
     tracer: Tracer,
     *,
     ask: Optional[Asker] = None,
+    prior_interview: Optional[list[tuple[str, str]]] = None,
 ) -> ProfilerResult:
+    """`ask` answers questions live. With `prior_interview`, the questions were asked
+    and answered earlier (by phone, say): the answers are in the opening message and
+    recorded verbatim, and the model isn't offered `ask_human` again."""
     config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
     settings = config.llm.for_role(ROLE)
-    interview = config.brief.interview if ask is not None else "off"
+    interview = config.brief.interview if (ask is not None and not prior_interview) else "off"
     max_steps = settings.max_steps or 30
     tracer = tracer.bind(role=ROLE)
     if hasattr(client, "with_tracer"):
@@ -118,6 +129,9 @@ def run_profiler(
                 + ". Read them, or remove them from sources."
             )
         notes = (args.get("interview_notes") or "").strip()
+        if prior_interview:
+            verbatim = "\n".join(f"Q: {q}\nA: {a}" for q, a in prior_interview)
+            notes = (notes + "\n\nTranscript (answered separately):\n" + verbatim).strip()
         if transcript:
             verbatim = "\n".join(f"Q: {q}\nA: {a}" for q, a in transcript)
             # The human's own words go into the reviewed record verbatim, whatever the
@@ -177,7 +191,7 @@ def run_profiler(
     tracer.event(TRANSITION, stage="profiler_start", interview=interview, max_steps=max_steps)
     messages = [
         {"role": "system", "content": _system_prompt(interview, max_steps)},
-        {"role": "user", "content": _opening_message(repo_root)},
+        {"role": "user", "content": _opening_message(repo_root, prior_interview)},
     ]
     result = run_tool_loop(client, ROLE, messages, tools, max_steps=max_steps, tracer=tracer)
     tracer.event(TRANSITION, stage="profiler_end", finished=result.finished,

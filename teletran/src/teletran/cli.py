@@ -330,9 +330,14 @@ def _require_config(repo_root: Path) -> None:
 def brief_draft(
     path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
     no_interview: bool = typer.Option(False, "--no-interview", help="Don't ask questions, whatever brief.interview says."),
+    questions_only: bool = typer.Option(False, "--questions-only", help="Collect the Profiler's questions to answer later, instead of prompting."),
+    answers: Path = typer.Option(None, "--answers", help="A file of 'Q: ...' / 'A: ...' pairs answered earlier."),
 ) -> None:
     """Run the Profiler: it reads the repo, asks you about what the repo leaves unclear,
-    and drafts the Product Brief for you to review."""
+    and drafts the Product Brief for you to review.
+
+    Away from a terminal? Run with --questions-only, answer the questions it writes out
+    in a file of Q:/A: pairs, and run again with --answers that-file."""
     from .agents.profiler import run_profiler
     from .brief import render_markdown
     from .llm import LLMClient, LLMError
@@ -350,16 +355,39 @@ def brief_draft(
         typer.echo(f"Profiler asks: {question}")
         return typer.prompt("Your answer (Enter to skip)", default="", show_default=False)
 
+    def defer(question: str) -> str:
+        return ("Noted: the owner will answer this later, outside this session. Keep "
+                "reading, ask any other questions you have, then submit your best draft.")
+
+    prior = _read_answers(answers) if answers else None
+    asker = None if no_interview else (defer if questions_only else ask)
+
     typer.echo(f"Profiling {repo_root} with {config.llm.for_role('profiler').model} ...")
     typer.echo(f"Trace: {tracer.path}")
     try:
-        result = run_profiler(repo_root, client, tracer, ask=None if no_interview else ask)
+        result = run_profiler(repo_root, client, tracer, ask=asker, prior_interview=prior)
     except LLMError as exc:
         typer.echo(f"! the model call failed: {exc}")
         raise typer.Exit(code=1)
 
     typer.echo("")
     typer.echo(f"{result.steps} step(s); read {len(result.files_read)} file(s); asked {len(result.questions)} question(s).")
+    if questions_only:
+        if not result.questions:
+            typer.echo("The Profiler had no questions; the draft below stands on the repo alone.")
+        else:
+            # Next to the trace, so it's gitignored: answers are reviewed into the brief,
+            # not committed raw.
+            questions_path = tracer.path.with_suffix(".questions.md")
+            questions_path.write_text(
+                "".join(f"Q: {q}\nA: \n\n" for q, _ in result.questions), encoding="utf-8"
+            )
+            typer.echo("Questions for the owner:")
+            for number, (question, _) in enumerate(result.questions, 1):
+                typer.echo(f"  {number}. {question}")
+            typer.echo(f"Fill in the A: lines in {questions_path}, then run:")
+            typer.echo(f"  teletran brief draft --path {path} --answers {questions_path}")
+            return
     if result.draft is None:
         typer.echo(f"! No brief was submitted: {result.stop_reason}.")
         typer.echo(f"  See the trace for what happened: teletran trace --path {path} last")
@@ -368,6 +396,30 @@ def brief_draft(
     typer.echo(render_markdown(result.draft))
     typer.echo(f"Draft v{result.draft.brief_version} saved. Review it, then run: teletran brief approve --path {path}")
     typer.echo("To try again instead, run 'teletran brief draft' again; it replaces this draft.")
+
+
+def _read_answers(path: Path) -> list[tuple[str, str]]:
+    """Q:/A: pairs; an answer may run over several lines. Blank answers are dropped."""
+    pairs: list[tuple[str, str]] = []
+    question, answer, current = None, [], None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("Q:"):
+            if question is not None:
+                pairs.append((question, "\n".join(answer).strip()))
+            question, answer, current = line[2:].strip(), [], "q"
+        elif line.startswith("A:"):
+            answer, current = [line[2:].strip()], "a"
+        elif current == "a":
+            answer.append(line)
+        elif current == "q" and line.strip():
+            question += " " + line.strip()
+    if question is not None:
+        pairs.append((question, "\n".join(answer).strip()))
+    kept = [(q, a) for q, a in pairs if a]
+    if not kept:
+        typer.echo(f"! {path} has no answered questions (every A: line is empty).")
+        raise typer.Exit(code=1)
+    return kept
 
 
 @brief_app.command("show")

@@ -166,3 +166,46 @@ def test_loop_notes_never_split_a_tool_call_from_its_result(repo: Path) -> None:
     notes = [m["content"] for m in result.messages if m["role"] == "user"]
     assert any("3 tool calls left" in n for n in notes)
     assert any("same echo call 3 times" in n for n in notes)
+
+
+def test_answers_given_earlier_are_in_context_and_recorded_verbatim(repo: Path) -> None:
+    """The phone flow: questions collected in one run, answered later, used in the next."""
+    model = ScriptedModel(
+        calls(("read_file", {"path": "README.md"})),
+        calls(("submit_brief", {**BRIEF, "sources": ["README.md", "interview"]})),
+    )
+    answered = [("Who are the users?", "Cytogenetics labs")]
+
+    result = run_profiler(repo, model, Tracer.disabled(), ask=lambda q: "live", prior_interview=answered)
+
+    assert "Q: Who are the users?\nA: Cytogenetics labs" in model.sent[0][1]["content"]
+    assert "Q: Who are the users?\nA: Cytogenetics labs" in result.draft.interview_notes
+    assert result.questions == [], "ask_human is not offered once the interview is done"
+
+
+def test_a_reply_cut_off_by_thinking_is_retried_once_then_ends_cleanly(repo: Path) -> None:
+    """Seen live: deep into a long context the model reasoned through its whole budget."""
+    from teletran.llm import LLMOutputError
+
+    class CutsOff(ScriptedModel):
+        def chat(self, role, messages, **kwargs):
+            self.sent.append(list(messages))
+            raise LLMOutputError("cut off at max_tokens")
+
+    model = CutsOff()
+    done = Tool("done", "d", {"type": "object", "properties": {}}, lambda a: 1, finishes=True)
+
+    result = run_tool_loop(model, "profiler", [], [done], max_steps=10, tracer=Tracer.disabled())
+
+    assert not result.finished and "running out of tokens" in result.stop_reason
+    assert len(model.sent) == 2 and "ran out of tokens" in model.sent[1][-1]["content"]
+
+
+def test_rereading_the_same_chunk_returns_a_pointer_not_the_file(repo: Path) -> None:
+    reader = RepoReader(repo)
+
+    first = reader.read_file({"path": "README.md"})
+    second = reader.read_file({"path": "README.md"})
+
+    assert "Detects aneuploidy" in first
+    assert "already in this conversation" in second and "Detects aneuploidy" not in second

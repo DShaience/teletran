@@ -18,7 +18,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from ..llm import LLMClient
+from ..llm import LLMClient, LLMOutputError
 from ..trace import ERROR, NOTE, TOOL_CALL, TOOL_RESULT, Tracer, truncate
 
 # What the model sees of one tool result. The trace keeps more.
@@ -26,6 +26,8 @@ MAX_RESULT_CHARS_FOR_MODEL = 12_000
 MAX_PROSE_NUDGES = 2
 REPEAT_LIMIT = 3
 FINAL_WARNING_STEPS = 3
+# Measured: the reference model lost the thread past ~50k of a 64k window, so warn well before.
+CONTEXT_WARNING_SHARE = 0.6
 
 
 class ToolError(Exception):
@@ -74,9 +76,24 @@ def run_tool_loop(
     prose_nudges = 0
     recent_calls: list[tuple[str, str]] = []
     warned_context = False
+    cutoffs = 0
 
     for step in range(1, max_steps + 1):
-        reply = client.chat(role, history, tools=specs)
+        try:
+            reply = client.chat(role, history, tools=specs)
+        except LLMOutputError as exc:
+            # Seen live: deep into a long context, the model reasoned through its whole
+            # token budget and never answered. One retry with a firm nudge; a second
+            # cut-off ends the loop cleanly instead of losing the run to a crash.
+            if cutoffs:
+                return LoopResult(False, steps=step, stop_reason=f"the model kept running out of tokens: {exc}",
+                                  messages=history)
+            cutoffs += 1
+            _say(history, tracer, (
+                "Your last reply ran out of tokens while reasoning, before any answer. Keep "
+                f"your reasoning short and call a tool now; if you have enough, call {' or '.join(finishers)}."
+            ))
+            continue
         history.append(reply.as_assistant_message())
         # Notes to the model wait until every tool result is in: an assistant message
         # with tool calls must be followed directly by their results, or the chat
@@ -84,7 +101,7 @@ def run_tool_loop(
         notes: list[str] = []
 
         prompt_tokens = int(reply.usage.get("prompt_tokens") or 0)
-        if not warned_context and prompt_tokens > 0.8 * context_window_tokens:
+        if not warned_context and prompt_tokens > CONTEXT_WARNING_SHARE * context_window_tokens:
             warned_context = True
             notes.append(
                 f"The conversation is close to the context limit ({prompt_tokens} tokens). "
