@@ -4,6 +4,7 @@ The guarantees: the main working tree is never disturbed, a branch is never dele
 and uncommitted work is never thrown away without being told to.
 """
 
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -146,6 +147,21 @@ def test_an_outcome_reports_commits_and_reclaims_the_worktree(repo: Path) -> Non
     assert not worktree.exists()
     assert "result.txt" in git(repo, "ls-tree", "-r", "--name-only", stored.branch)
     assert "c1" in git(repo, "log", "--oneline", "-1", "main")
+
+
+def test_a_worktree_whose_packages_have_very_long_paths_is_still_removed(repo: Path) -> None:
+    """Seen live on Windows: git hit 270-character paths in a torch venv, failed with
+    255, and left the worktree deregistered but on disk."""
+    worktree = built(repo)
+    deep = worktree / ".deps" / "venv" / "lib" / ("d" * 60) / ("e" * 60) / ("f" * 60) / ("g" * 60)
+    target = "\\\\?\\" + str(deep.resolve()) if os.name == "nt" else str(deep)
+    os.makedirs(target)
+    with open(os.path.join(target, "module.py"), "w") as handle:
+        handle.write("x = 1\n")
+
+    ops.report_outcome(repo, "c1", outcome())
+
+    assert not worktree.exists() and load_entry(repo, "c1").isolation_path is None
 
 
 @pytest.mark.parametrize(("candidate_id", "given", "built_first", "message"), [

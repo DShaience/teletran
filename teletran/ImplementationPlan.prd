@@ -215,12 +215,24 @@ whose output Teletran can already check mechanically.
   a size not divisible by 32. The plan didn't fit its checks to a CPU-only sandbox;
   carried into 13g (the Planner must be told the sandbox's CPU, memory and command
   limits, and size its checks to them).
-- **13g — Evaluator and reports.** *(built; live demo running)* Run each success check in the sandbox, collect
+- **13g — Evaluator and reports.** *(done; demo met)* Run each success check in the sandbox, collect
   exit codes and output excerpts, show the Evaluator the checks' results and the
   diff of files they touch, take a schema-constrained verdict, loop back to the
   Builder with feedback up to `max_eval_rounds`, then `report_outcome` and
   `report.md`. *Demoable:* the first POC in Teletran's history reaches a recorded
   outcome. Across four trial rounds of revision 1, `report_outcome` never ran.
+  *Live, 2026-11-30:* the cellseg_models POC reached Teletran's first recorded
+  outcome, `inconclusive`, after three Builder rounds. The Evaluator sent it back
+  twice with specific, correct feedback (a tile-size error, then a mask that
+  wasn't extracted from the prediction), and each round fixed the problem it
+  was given; the third ran out of budget before a measurement. Found and fixed:
+  the verdict was `drop`, which an inconclusive POC can't justify (now refused);
+  `git add -f` had been committing every trace and the checkpoint database since
+  13a (now excluded, and untracked where they were); git couldn't delete a torch
+  venv past Windows' 260-character path limit, leaving the worktree on disk
+  (Teletran now removes `.deps` and `.data` itself); a model retyping a block with
+  the wrong indentation failed `replace_in_file` repeatedly (it is now shown the
+  file's exact text).
 - **13h — Retire MCP.** Delete `mcp_server/`, `teletran serve`, the `mcp`
   dependency and their tests, after porting any test that covers a rule (rather
   than the transport) to call ops directly. Rewrite the README around

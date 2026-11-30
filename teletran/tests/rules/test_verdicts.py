@@ -37,6 +37,8 @@ def verdict(**changes) -> dict:
     (verdict(status="retry", feedback="read the fixtures"), [FAILED], 0, "no Builder rounds are left"),
     (verdict(status="retry", feedback=" "), [FAILED], 1, "retry needs feedback"),
     (verdict(summary=""), [PASSED], 0, "summary is empty"),
+    (verdict(status="inconclusive", recommendation="drop"), [TIMED_OUT], 0, "can't justify drop"),
+    (verdict(status="inconclusive", recommendation="needs-bigger-poc"), [TIMED_OUT], 0, None),
 ])
 def test_a_verdict_is_held_to_the_checks(given, checks, rounds_left, refused) -> None:
     problems = ops.check_verdict(given, checks, KILLS, rounds_left)

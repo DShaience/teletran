@@ -6,6 +6,8 @@ import pytest
 
 from helpers import config, entry, git, git_repo
 from teletran import git_ops, ops
+from teletran.orchestrator.build import open_checkpointer
+from teletran.trace import Tracer
 
 
 @pytest.fixture
@@ -50,6 +52,25 @@ def test_bookkeeping_is_committed_even_when_the_host_repo_ignores_it(repo: Path)
     git_ops.commit_base_branch(repo, "collector run", ["poc-results/collector.log"], "main")
 
     assert "collector run" in git(repo, "log", "-1", "--format=%s")
+
+
+def test_traces_and_checkpoints_are_never_committed_and_untracked_if_they_were(repo: Path) -> None:
+    """Seen live: `add -f` overrode their own .gitignore files, and every trace (full
+    prompts, repo excerpts) and the checkpoint database went into the history."""
+    Tracer.for_run(repo, "run-1").event("note", text="a prompt")
+    open_checkpointer(repo).conn.close()
+    old = repo / "poc-results" / "traces" / "run-0.jsonl"
+    old.write_text("{}\n", encoding="utf-8")
+    git(repo, "add", "-f", "poc-results/traces/run-0.jsonl")
+    git(repo, "commit", "-q", "-m", "an install that hit the bug")
+    entry(repo, "c1")
+
+    ops.commit_ledger(repo)
+
+    tracked = git(repo, "ls-files", "poc-results")
+    assert "ledger/c1.yaml" in tracked
+    assert "traces" not in tracked and ".state" not in tracked
+    assert old.exists()  # untracked, not deleted
 
 
 @pytest.mark.parametrize("paths", [["README.md"], ["does-not-exist"]])

@@ -1152,6 +1152,10 @@ def check_verdict(verdict: dict, checks: list[CheckResult], kill_criteria: list[
         problems.append(f"recommendation must be one of {', '.join(RECOMMENDATIONS)}")
     elif verdict.get("recommendation") == "promote" and status != "completed-pass":
         problems.append("only a completed-pass can be recommended for promotion")
+    elif verdict.get("recommendation") == "drop" and status == "inconclusive":
+        # Seen live: three rounds that never got a measurement, recommended "drop".
+        problems.append("an inconclusive POC never tested the idea, so it can't justify drop: choose "
+                        "needs-bigger-poc or revisit-later")
     if not str(verdict.get("summary") or "").strip():
         problems.append("summary is empty")
     return problems

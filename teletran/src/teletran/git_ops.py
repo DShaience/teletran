@@ -4,8 +4,11 @@ and the no-git workspace-copy fallback (PRD §13.1, §13.2).
 
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 import subprocess
+import sys
 from pathlib import Path
 
 WORKSPACE_COPY_IGNORE = shutil.ignore_patterns(
@@ -84,11 +87,32 @@ def remove_poc_isolation(
             "discard_uncommitted=true to throw them away."
         )
 
+    # Teletran's own, never committed: gone first, by Teletran. Seen live: git deleting
+    # a torch venv on Windows hit 270-character paths, failed with 255, and left the
+    # worktree deregistered but on disk.
+    for own in (".deps", ".data"):
+        remove_tree(isolation_path / own)
     args = ["worktree", "remove", str(isolation_path)]
     if discard_uncommitted:
         args.append("--force")
     _run_git(repo_root, args)
     return f"removed worktree at {isolation_path}; the branch is kept"
+
+
+def remove_tree(path: Path) -> None:
+    """shutil.rmtree, past Windows' 260-character path limit and read-only files."""
+    if not path.exists():
+        return
+    target = str(path.resolve())
+    if os.name == "nt" and not target.startswith("\\\\?\\"):
+        target = "\\\\?\\" + target
+
+    def writable_then_retry(function, failed, *_):
+        os.chmod(failed, stat.S_IWRITE)
+        function(failed)
+
+    handler = {"onexc": writable_then_retry} if sys.version_info >= (3, 12) else {"onerror": writable_then_retry}
+    shutil.rmtree(target, **handler)
 
 
 def create_workspace_copy(repo_root: Path, poc_id: str) -> Path:
@@ -145,6 +169,10 @@ def head_commit(repo_root: Path) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+NEVER_COMMITTED = ("poc-results/traces", "poc-results/.state")
+"""Local debugging data and execution state: each ignores itself, and -f must not override that."""
+
+
 def commit_base_branch(repo_root: Path, message: str, paths: list[str], base_branch: str) -> str:
     """Commits Teletran's own bookkeeping on the base branch, per the commit protocol
     in PRD §13.1 -- called only after report_outcome and after each Collector run,
@@ -172,7 +200,12 @@ def commit_base_branch(repo_root: Path, message: str, paths: list[str], base_bra
     # -f: poc-results/ is Teletran's own dedicated bookkeeping directory and must
     # always be trackable, even if the host repo's own .gitignore has a blanket
     # rule (e.g. a generic "*.log") that would otherwise silently exclude it.
-    _run_git(repo_root, ["add", "-f", *existing_paths])
+    # -f also overrides Teletran's own "never commit" .gitignore files, so those
+    # directories are excluded by name. Seen live: every trace (prompts, repo
+    # excerpts) and the checkpoint database had been committed this way; an install
+    # that has them tracked gets them untracked here (the files stay on disk).
+    _run_git(repo_root, ["add", "-f", "--", *existing_paths, *(f":(exclude){p}" for p in NEVER_COMMITTED)])
+    _run_git(repo_root, ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", *NEVER_COMMITTED])
     nothing_staged = _run_git(repo_root, ["diff", "--cached", "--quiet"], check=False)
     if nothing_staged.returncode == 0:
         return "nothing changed, no commit needed"
