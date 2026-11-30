@@ -183,7 +183,7 @@ whose output Teletran can already check mechanically.
   (pass at 50-200 % of baseline), a feasibility test rather than a quality one, and
   it didn't use the masks in `tests/fixtures`. A plan reviewer is a candidate for
   the backlog once the Evaluator shows how much weak checks cost.
-- **13f — Sandbox, Builder and the orchestrator.** *(built; live demo awaiting its approval)* `orchestrator/` with the SQLite
+- **13f — Sandbox, Builder and the orchestrator.** *(done; demo met, the invented-name refusal by test rather than live)* `orchestrator/` with the SQLite
   checkpointer and the POC graph; `sandbox/docker.py` (the isolation in PRD §14.1,
   verified by tests that a write outside `/work` and an outbound request both
   fail), the Builder tools with their path jail, the Builder tool loop as a
@@ -207,6 +207,14 @@ whose output Teletran can already check mechanically.
   read-only mount and link check (sandboxed code could otherwise plant a git
   directory whose config runs on the host). Not built: runtime network access for
   an approved host (backlog `sandbox-runtime-network`).
+  Approved the same day, the build resumed at step 31 from its checkpoint: the
+  137 MB weights came through the CDN redirect into `.data/`, and the Builder
+  rewrote `poc_eval.py` to load them. It then ran out of the plan's 30 minutes at
+  step 38 with no IoU: the full evaluation timed out twice at the 5-minute command
+  limit (1842×1842 frames, EfficientNet-B5, 2 CPUs), and a one-frame try failed on
+  a size not divisible by 32. The plan didn't fit its checks to a CPU-only sandbox;
+  carried into 13g (the Planner must be told the sandbox's CPU, memory and command
+  limits, and size its checks to them).
 - **13g — Evaluator and reports.** Run each success check in the sandbox, collect
   exit codes and output excerpts, show the Evaluator the checks' results and the
   diff of files they touch, take a schema-constrained verdict, loop back to the
