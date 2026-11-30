@@ -130,6 +130,36 @@ class LLMConfig(BaseModel):
         )
 
 
+DEFAULT_FETCH_DOMAINS = [
+    # Hosts whose request logs an attacker can't read: a URL is an outbound message,
+    # and a steered model could hide repo contents in one (PRD §14.3).
+    "huggingface.co", "hf.co",  # hf.co: Hugging Face's CDN, where its file links redirect
+    "github.com", "objects.githubusercontent.com", "raw.githubusercontent.com",
+    "zenodo.org", "figshare.com", "arxiv.org",
+]
+
+
+class SandboxConfig(BaseModel):
+    """The Builder's container and the repo-blind install container (PRD §14)."""
+
+    image: str = "python:3.12-slim"
+    memory: str = "4g"
+    cpus: float = 2.0
+    pids: int = 256
+    command_timeout_seconds: int = Field(300, ge=5)
+    install_timeout_seconds: int = Field(1800, ge=60)
+    packages: Literal["auto", "ask"] = "auto"
+    """auto: PyPI packages install without asking, after the existence and age check."""
+    min_package_age_days: int = Field(30, ge=0)
+    """Refuse a package whose first release is newer than this: slopsquatting."""
+    pip_extra_index_urls: list[str] = Field(default_factory=lambda: ["https://download.pytorch.org/whl/cpu"])
+    """The sandbox has no GPU; without the CPU index, torch pulls ~3 GB of CUDA wheels."""
+    fetch_domains: list[str] = Field(default_factory=lambda: list(DEFAULT_FETCH_DOMAINS))
+    max_download_mb: int = Field(2048, ge=1)
+    output_chars: int = Field(6000, ge=500)
+    """How much of a command's output the Builder is shown: the head and the tail."""
+
+
 class ReviewConfig(BaseModel):
     """The Investigator and Critic stage after scoring (PRD §9.3)."""
 
@@ -165,7 +195,6 @@ class ProductConfig(BaseModel):
     product_name: str
     description: str = ""
     domain_tags: list[str] = Field(default_factory=list)
-    tech_stack: list[str] = Field(default_factory=list)
     repo_location: str = "."
     base_branch: str = "main"
     known_constraints: list[str] = Field(default_factory=list)
@@ -176,10 +205,9 @@ class ProductConfig(BaseModel):
         default_factory=lambda: dict(DEFAULT_RUBRIC_WEIGHTS)
     )
     sources: dict[str, SourceConfig] = Field(default_factory=dict)
-    reviewers: list[str] = Field(default_factory=list)
     builder_budget_minutes: int = 60
-    """Advisory, checkpoint-gated budget (PRD §14) -- Teletran can't stop a runaway
-    session, only flag it over-budget in the ledger once this is exceeded."""
+    """The most a plan may budget. The orchestrator enforces the plan's own budget,
+    counting the Builder's working time, not time spent waiting for an approval."""
     relevance_threshold: float = Field(3.0, ge=SCORE_MIN, le=SCORE_MAX)
     """Minimum relevance for a scored candidate to enter the ranked table; below it the
     candidate goes to the watch list (PRD §9). A weighted sum alone lets high
@@ -187,6 +215,7 @@ class ProductConfig(BaseModel):
     brief: BriefConfig = Field(default_factory=BriefConfig)
     review: ReviewConfig = Field(default_factory=ReviewConfig)
     autonomy: AutonomyConfig = Field(default_factory=AutonomyConfig)
+    sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
 
 

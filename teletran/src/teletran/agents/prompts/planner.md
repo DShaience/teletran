@@ -32,6 +32,13 @@ product's repo.
    - it must be able to fail. No `|| true`, no `; echo done`, no `| tee`, no `&`.
      Join commands with `&&`. To check what a command prints, set `expect_output`
      (a regex its output must match).
+   - measure quality, not only that it runs. A check that passes for any model
+     that produces output (a count "within range", "no exception") shows the
+     library installs, not that the idea is better. If the repo has ground truth
+     (masks, annotations, labels, expected outputs; look in tests/ fixtures, data/
+     and examples/), score the candidate and the current method against it and
+     pass only if the candidate does at least as well. If there is none, say so in
+     the hypothesis, and compare against the current method on the same input.
    - prefer checks against something the Builder doesn't write: the product's
      existing tests, its current method as a baseline on the same data, ground truth
      already in the repo. A check that runs only the Builder's own script is the

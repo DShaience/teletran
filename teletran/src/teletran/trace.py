@@ -160,6 +160,8 @@ def format_event(event: dict[str, Any], full: bool = False) -> list[str]:
         return [f"    call {event.get('tool')}({args if full else _one_line(args, 120)})"]
     if kind == TOOL_RESULT:
         result = event.get("result") or {}
+        if isinstance(result, str):  # written so by an early 13f build
+            result = {"text": result}
         text = result.get("text", "")
         size = f"{result.get('length', len(text))} chars"
         if full:

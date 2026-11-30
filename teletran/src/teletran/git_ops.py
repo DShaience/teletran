@@ -73,6 +73,7 @@ def remove_poc_isolation(
 
     if not isolation_path.exists():
         return "no worktree to remove"
+    check_worktree_link(repo_root, isolation_path)
 
     pending = uncommitted_paths(isolation_path)
     if pending and not discard_uncommitted:
@@ -178,6 +179,55 @@ def commit_base_branch(repo_root: Path, message: str, paths: list[str], base_bra
 
     _run_git(repo_root, ["commit", "-m", message])
     return f"committed on {base_branch}"
+
+
+MAX_COMMITTED_FILE_BYTES = 5_000_000
+POC_EXCLUDES = [":(exclude).deps", ":(exclude).data"]
+
+
+def check_worktree_link(repo_root: Path, worktree: Path) -> None:
+    """The worktree's `.git` file must still point into the host repo's own
+    .git/worktrees/. Code in the sandbox can write the worktree; if it could aim
+    `.git` at a directory it planted, that directory's config (core.fsmonitor, for
+    one) would run commands on the host at the next git call. The sandbox mounts
+    `.git` read-only; this is the check that doesn't depend on that."""
+    link = worktree / ".git"
+    if not link.is_file():
+        raise ValueError(f"{link} is not a worktree link file; refusing to run git there")
+    text = link.read_text(encoding="utf-8", errors="replace").strip()
+    if not text.startswith("gitdir:"):
+        raise ValueError(f"{link} doesn't hold a gitdir line; refusing to run git there")
+    gitdir = Path(text[len("gitdir:"):].strip())
+    if not gitdir.is_absolute():
+        gitdir = worktree / gitdir
+    admin = (repo_root / ".git" / "worktrees").resolve()
+    if admin not in gitdir.resolve().parents:
+        raise ValueError(f"{link} points outside {admin}; refusing to run git there")
+
+
+def commit_poc_step(repo_root: Path, worktree: Path, message: str) -> tuple[str, list[str]]:
+    """Commits the Builder's changes in a POC worktree, on its own branch only
+    (PRD §13): the branch history is the build log. Installed packages and downloads
+    stay out, as does any file over 5 MB (results, weights), which is reported instead.
+    Hooks never run: a hook config the Builder wrote would run on the host, outside
+    the sandbox. Returns (commit sha or "", files left out)."""
+    check_worktree_link(repo_root, worktree)
+    branch = current_branch(worktree)
+    if not branch.startswith("poc/"):
+        raise ValueError(f"refusing to commit in {worktree}: it is on {branch!r}, not a POC branch")
+    _run_git(worktree, ["add", "-A", "--", ".", *POC_EXCLUDES])
+    staged = _run_git(worktree, ["diff", "--cached", "--name-only", "-z"]).stdout.split("\0")
+    left_out = []
+    for rel in filter(None, staged):
+        path = worktree / rel
+        if path.is_file() and path.stat().st_size > MAX_COMMITTED_FILE_BYTES:
+            _run_git(worktree, ["reset", "-q", "--", rel])
+            left_out.append(rel)
+    if _run_git(worktree, ["diff", "--cached", "--quiet"], check=False).returncode == 0:
+        return "", left_out
+    _run_git(worktree, ["-c", "user.name=Teletran Builder", "-c", "user.email=teletran@localhost",
+                        "-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-verify", "-m", message])
+    return _run_git(worktree, ["rev-parse", "--short", "HEAD"]).stdout.strip(), left_out
 
 
 def _run_git(repo_root: Path, args: list[str], check: bool = True) -> subprocess.CompletedProcess:

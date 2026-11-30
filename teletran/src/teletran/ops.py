@@ -28,6 +28,7 @@ from .config import DEFAULT_CONFIG_FILENAME, ProductConfig, apply_brief_fields, 
 from .ledger import list_entries, load_entry, save_entry
 from .models import (
     OBJECTION_TYPES,
+    Approval,
     Investigation,
     LedgerEntry,
     Objection,
@@ -37,7 +38,6 @@ from .models import (
     Provenance,
     ScoreBreakdown,
     ScoreHistoryEntry,
-    SelfCheck,
     VerifiedClaim,
 )
 from .references import verify_references
@@ -50,7 +50,6 @@ from .rubric import (
     weighted_average,
     weighted_total,
 )
-from .state import record_checkpoint
 from .util import is_valid_entry_id, slugify
 
 TERMINAL_OUTCOME_STATUSES = {
@@ -133,13 +132,6 @@ class AbandonResult:
     entry: LedgerEntry
     isolation_note: str
     kept_branch: Optional[str]
-
-
-@dataclass
-class CheckpointResult:
-    entry: LedgerEntry
-    step: str
-    flags: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -555,39 +547,6 @@ def commit_ledger(repo_root: Path, note: str = "") -> LedgerCommit:
 
 
 # --------------------------------------------------------------------------- build
-
-
-def start_build_checkpoint(
-    repo_root: Path,
-    candidate_id: str,
-    step: str,
-    self_check: SelfCheck,
-) -> CheckpointResult:
-    """Revision-1 advisory checkpoint. Retired in Phase 13f, when the orchestrator's
-    checkpointer and enforced budgets replace it (PRD §14.4, §15)."""
-    entry = load_candidate(repo_root, candidate_id)
-    if entry.status not in LIVE_POC_STATUSES:
-        raise OpsError(f"{candidate_id!r} is {entry.status.value}, not greenlit yet")
-
-    config = config_for(repo_root)
-    over_budget = False
-    if entry.greenlit_at is not None:
-        elapsed_minutes = (datetime.now(timezone.utc) - entry.greenlit_at).total_seconds() / 60
-        over_budget = elapsed_minutes > config.builder_budget_minutes
-
-    record_checkpoint(repo_root, candidate_id, step, self_check)
-
-    off_track = not self_check.on_track or bool(self_check.deviation)
-    entry.over_budget = entry.over_budget or over_budget
-    entry.status = POCStatus.NEEDS_ATTENTION if (off_track or over_budget) else POCStatus.IN_PROGRESS
-    save_entry(repo_root, entry)
-
-    flags = []
-    if over_budget:
-        flags.append("over-budget")
-    if off_track:
-        flags.append("needs-attention")
-    return CheckpointResult(entry=entry, step=step, flags=flags)
 
 
 def report_outcome(
@@ -1096,4 +1055,110 @@ def mark_needs_attention(repo_root: Path, candidate_id: str, reason: str) -> Led
     entry.status = POCStatus.NEEDS_ATTENTION
     entry.decision_reason = reason.strip() or "unspecified failure"
     save_entry(repo_root, entry)
+    return entry
+
+
+# ------------------------------------------------------------------ building (PRD §14)
+
+
+def start_build(repo_root: Path, candidate_id: str) -> LedgerEntry:
+    entry = load_candidate(repo_root, candidate_id)
+    if entry.status != POCStatus.PLANNED or not entry.plan_path:
+        raise OpsError(f"{candidate_id} is {entry.status.value}; only a planned POC starts building")
+    entry.status = POCStatus.IN_PROGRESS
+    entry.build_started_at = datetime.now(timezone.utc)
+    save_entry(repo_root, entry)
+    return entry
+
+
+def load_plan(repo_root: Path, entry: LedgerEntry) -> POCPlan:
+    if not entry.plan_path:
+        raise OpsError(f"{entry.id} has no plan")
+    return POCPlan.model_validate(yaml.safe_load((repo_root / entry.plan_path).read_text(encoding="utf-8")))
+
+
+def record_build(repo_root: Path, candidate_id: str, *, stop_reason: str, summary: str, steps: int) -> LedgerEntry:
+    """The Builder stopped: finished, or out of steps or time. Either way the
+    Evaluator runs the plan's checks next; what a budget stop built may still pass."""
+    entry = load_candidate(repo_root, candidate_id)
+    if entry.status != POCStatus.IN_PROGRESS:
+        raise OpsError(f"{candidate_id} is {entry.status.value}, not in progress")
+    entry.built_at = datetime.now(timezone.utc)
+    entry.build_stop_reason = stop_reason
+    entry.build_summary = summary.strip()
+    entry.build_steps = steps
+    save_entry(repo_root, entry)
+    return entry
+
+
+def approvals_dir(repo_root: Path) -> Path:
+    return repo_root / "poc-results" / "approvals"
+
+
+def _approval_path(repo_root: Path, approval_id: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+-\d+", approval_id or ""):
+        raise OpsError(f"{approval_id!r} isn't an approval id; `teletran approvals` lists them")
+    return approvals_dir(repo_root) / f"{approval_id}.yaml"
+
+
+def _save_approval(repo_root: Path, approval: Approval) -> None:
+    path = _approval_path(repo_root, approval.id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(approval.model_dump(mode="json"), sort_keys=False, allow_unicode=True),
+                    encoding="utf-8")
+
+
+def list_approvals(repo_root: Path, poc_id: Optional[str] = None) -> list[Approval]:
+    directory = approvals_dir(repo_root)
+    if not directory.is_dir():
+        return []
+    found = [Approval.model_validate(yaml.safe_load(p.read_text(encoding="utf-8"))) for p in directory.glob("*.yaml")]
+    found = [a for a in found if poc_id is None or a.poc_id == poc_id]
+    return sorted(found, key=lambda a: a.requested_at)
+
+
+def request_external_action(repo_root: Path, candidate_id: str, *, kind: str, detail: str, why: str,
+                            call_id: str, run_id: str = "") -> Approval:
+    """Queues a request for a person and moves the POC to awaiting-approval. The same
+    tool call asks only once: a resumed run that re-enters the request finds it."""
+    entry = load_candidate(repo_root, candidate_id)
+    if entry.status not in (POCStatus.IN_PROGRESS, POCStatus.AWAITING_APPROVAL):
+        raise OpsError(f"{candidate_id} is {entry.status.value}; only a POC being built can ask")
+    if not detail.strip():
+        raise OpsError("say what is needed: the URL, the package, or the host")
+    existing = list_approvals(repo_root, candidate_id)
+    approval = next((a for a in existing if call_id and a.call_id == call_id), None)
+    if approval is None:
+        approval = Approval(id=f"{candidate_id}-{len(existing) + 1}", poc_id=candidate_id, kind=kind.strip() or "other",
+                            detail=detail.strip(), why=why.strip(), call_id=call_id, run_id=run_id,
+                            requested_at=datetime.now(timezone.utc))
+        _save_approval(repo_root, approval)
+    if approval.status == "pending" and entry.status != POCStatus.AWAITING_APPROVAL:
+        entry.status = POCStatus.AWAITING_APPROVAL
+        save_entry(repo_root, entry)
+    return approval
+
+
+def decide_external_action(repo_root: Path, approval_id: str, *, approved: bool, reason: str = "") -> Approval:
+    """`teletran approve` / `deny`. A decision is final; the next run resumes the POC."""
+    path = _approval_path(repo_root, approval_id)
+    if not path.exists():
+        raise OpsError(f"no approval {approval_id!r}; `teletran approvals` lists them")
+    approval = Approval.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    if approval.status != "pending":
+        raise OpsError(f"{approval_id} was already {approval.status}")
+    if not approved and not reason.strip():
+        raise OpsError("a denial needs a reason: the Builder is told it, and works around it")
+    approval.status = "approved" if approved else "denied"
+    approval.reason = reason.strip()
+    approval.decided_at = datetime.now(timezone.utc)
+    _save_approval(repo_root, approval)
+    return approval
+
+
+def resume_after_approval(repo_root: Path, candidate_id: str) -> LedgerEntry:
+    entry = load_candidate(repo_root, candidate_id)
+    if entry.status == POCStatus.AWAITING_APPROVAL:
+        entry.status = POCStatus.IN_PROGRESS
+        save_entry(repo_root, entry)
     return entry

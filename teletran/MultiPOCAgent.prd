@@ -589,9 +589,23 @@ The Builder's commands run in a Docker container, one per Builder run:
   limits from `sandbox:`
 - each command has a timeout; the container is removed at the end of the run
 
-Verified on the reference machine (Docker Desktop on Windows): writes inside
-`/work` succeed, writes elsewhere fail with "Read-only file system", outbound
-HTTP fails.
+Verified on the reference machine (Docker Desktop on Windows), and kept verified by
+`tests/sandbox` (`-m docker`): writes inside `/work` succeed; writes to `/etc`,
+`.deps/`, `.data/` and `.git` fail with "Read-only file system"; DNS and direct
+connections fail; a command past its timeout is cut off.
+
+- `.deps/` and `.data/` are mounted read-only inside `/work`, and `.deps/` also at
+  `/deps`. Packages live in a virtualenv at `/deps/venv`, the same path in the
+  install container, so later installs see what's there and the venv's scripts work
+  in the sandbox. The Builder's code can't plant a file the next install would run.
+- **The worktree's `.git` is mounted read-only, and checked before every host git
+  call.** Teletran runs git on the host, in a directory the sandbox can write. If the
+  sandbox could aim `.git` at a git directory it planted, that directory's config
+  (`core.fsmonitor`, for one) would run commands on the host. `git_ops.check_worktree_link`
+  refuses unless `.git` points into the host repo's own `.git/worktrees/`. POC commits
+  run with hooks disabled, since a hook config the Builder wrote would also run on
+  the host.
+- Commits leave out `.deps/`, `.data/` and any file over 5 MB, which is reported.
 
 **Why a container and not an allow-list.** Path checks and command allow-lists
 stop working the moment the agent can run code it wrote: `python script.py` can
@@ -605,7 +619,7 @@ open any file or socket. Only the operating system can enforce the boundary.
 | `write_file(path, content)`, `replace_in_file(path, old, new)` | Host, against the worktree | Same path jail. Whole-file and exact-replace edits only; small models produce broken diffs |
 | `run(command)` | Sandbox | Any command; the container is the boundary. Output truncated to a fixed budget |
 | `install_packages(names)` | Install container | §14.3: automatic, after a PyPI check |
-| `fetch(url)` | Fetch container | §14.3: automatic for `fetch_domains`, otherwise asks |
+| `fetch(url)` | Teletran, into `.data/` | §14.3: automatic for `fetch_domains`, otherwise asks |
 | `request_external_action(kind, detail, why)` | Orchestrator | §14.3: anything else that needs the outside world |
 | `finish(summary)` | Orchestrator | Ends the loop and hands over to the Evaluator |
 
@@ -639,6 +653,10 @@ is what makes routine work safe without asking a human.
   install, with resolved versions, is recorded in the trace and in `report.md`.
   `sandbox.packages: ask` puts installs back behind approval.
 - **Downloads from `fetch_domains` happen automatically** (`fetch`), into `.data/`.
+  Teletran makes the request itself, not a container: a download runs no code, and
+  what makes it risky is the URL, which the allow-list governs. Every hop, redirects
+  included, must be a public address on a listed host (or the one a person approved),
+  and the file is capped at `sandbox.max_download_mb`.
   A URL is different from a package name: it is an arbitrary outbound message, and
   a model steered by a hostile abstract could hide repo contents in a query string.
   So the default list holds only hosts whose request logs an attacker can't read
@@ -653,14 +671,17 @@ The ask path:
    other POCs carry on.
 2. A human runs `teletran approvals` to list requests and `teletran approve <id>`
    or `teletran deny <id> --reason ...` to decide.
-3. On approval, the orchestrator performs the action in the same repo-blind
-   container. The next run resumes the Builder with the result; a denial resumes
-   it with the reason.
+3. On approval, the orchestrator performs the action. The next run (`teletran run`,
+   or `teletran build` alone) resumes the Builder with the result as that tool
+   call's answer; a denial resumes it with the reason. The request is keyed by its
+   tool call, so a resumed node that re-enters it never asks twice.
 
 Runtime network access (an API the POC calls while it runs) can't be made
 repo-blind, because the code making the call is the code that sees the repo. It
 stays behind approval in every mode, and an approved request grants a single
-named host for that POC only.
+named host for that POC only. *Not yet built:* an approved runtime-network request is
+answered "approved, but unavailable", because granting one host needs a proxy in
+front of the sandbox. Backlog item `sandbox-runtime-network`.
 
 ### 14.4 Budgets and kill criteria
 
@@ -817,6 +838,8 @@ harness work, as the cheapest stability measure available.
 - `teletran collect` — the model-free Collector alone (unchanged)
 - `teletran run` — one full cycle: collect, review, select, and advance POCs.
   This is what a scheduler calls
+- `teletran build` — advance the POCs alone (start, resume, resume after approval)
+- `teletran replan <id> --reason` — a revised plan for a planned POC (`plan.v<n>.yaml`)
 - `teletran status`, `teletran trace`, `teletran replay` — §10, §18
 - `teletran approvals`, `approve`, `deny` — §14.3
 - `teletran greenlight`, `reject`, `abandon`, `pause`, `resume` — §8

@@ -5,8 +5,8 @@ One file per item. Nothing here is scheduled; the phased plan lives in
 
 ## Naming
 
-`<area>-<slug>.md`, where area is one of `agents`, `cli`, `collector`, `docs` or
-`project`. No numbers: they collide across branches and say nothing about the
+`<area>-<slug>.md`, where area is one of `agents`, `cli`, `collector`, `docs`,
+`project` or `sandbox`. No numbers: they collide across branches and say nothing about the
 item.
 
 Each file opens with `area`, `status`, `size` and `raised` — where the item came
@@ -27,7 +27,8 @@ permanent record. This directory is a queue, not a history.
 | [`agents-feedback-aggregation`](agents-feedback-aggregation.md) | agents | medium | Critic objections, Evaluator verdicts and your overrides, rolled up to find systematic agent errors; waits for real objections |
 | [`collector-sourcing-expansion`](collector-sourcing-expansion.md) | collector | medium | Agent-proposed queries moved into the PRD; brief-chosen venues and arXiv feeds remain |
 | [`collector-prior-decision-links`](collector-prior-decision-links.md) | collector | small | Nothing surfaces "we decided about this before"; keyword links, computed at collection |
-| [`project-prd-promises-vs-code`](project-prd-promises-vs-code.md) | project | small | Mostly resolved by revision 2; the reject cooldown remains, and a re-check after Phase 13 |
+| [`project-prd-promises-vs-code`](project-prd-promises-vs-code.md) | project | small | Resolved through 13f; a re-check after Phase 13 remains |
+| [`sandbox-runtime-network`](sandbox-runtime-network.md) | sandbox | medium | An approved runtime-network request can't be granted yet: needs an egress proxy for one host |
 | [`project-choose-a-license`](project-choose-a-license.md) | project | small | Blocks the repo ever going public |
 
 Removed with revision 2 (MCP retired): `docs-mcp-registration-and-reconnect` and

@@ -278,34 +278,35 @@ class LedgerEntry(BaseModel):
     isolation_mode: Optional[str] = None  # "branch" or "workspace" -- PRD §13.2
     isolation_path: Optional[str] = None
     greenlit_at: Optional[datetime] = None
-    over_budget: bool = False
+    build_started_at: Optional[datetime] = None
+    built_at: Optional[datetime] = None
+    """When the Builder stopped; the Evaluator (Phase 13g) takes it from there."""
+    build_stop_reason: Optional[str] = None
+    build_summary: Optional[str] = None
+    build_steps: int = 0
     outcome_summary: Optional[str] = None
     recommendation: Optional[str] = None
 
 
-class SelfCheck(BaseModel):
-    """The introspection self-report attached to every checkpoint (PRD §14)."""
-
-    on_track: bool
-    resource_trend: str = ""
-    data_handling_note: str = ""
-    deviation: Optional[str] = None
-
-
-class Checkpoint(BaseModel):
-    step: str
-    at: datetime
-    self_check: SelfCheck
-
-
-class RunState(BaseModel):
-    """Resume state for one POC's build, sharded at poc-results/<id>/run-state.json
-    (PRD §15). This is written to disk on every checkpoint regardless of git commit
-    cadence -- resume depends on the file existing, not on it being committed."""
+class Approval(BaseModel):
+    """A request the Builder can't have without a person (PRD §14.3), stored at
+    poc-results/approvals/<poc id>-<n>.yaml and decided with `teletran approve` or `deny`."""
 
     schema_version: int = CURRENT_SCHEMA_VERSION
+    id: str
     poc_id: str
-    checkpoints: list[Checkpoint] = Field(default_factory=list)
+    kind: str
+    """"download" (a URL off the allow-list), "install" (with sandbox.packages: ask),
+    or what the Builder named, e.g. "network"."""
+    detail: str
+    why: str = ""
+    call_id: str = ""
+    """The Builder tool call that asked: a resumed run finds its request by it."""
+    run_id: str = ""
+    status: Literal["pending", "approved", "denied"] = "pending"
+    requested_at: datetime
+    decided_at: Optional[datetime] = None
+    reason: str = ""
 
 
 class PlanCheck(BaseModel):

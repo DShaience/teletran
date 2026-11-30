@@ -18,7 +18,7 @@ from .env import (
     write_env_example,
     write_user_credential,
 )
-from .ledger import ledger_dir
+from .ledger import ledger_dir, list_entries
 from . import reindex as reindex_module
 
 app = typer.Typer(help="Teletran -- a POC-capable multi-agent system.")
@@ -323,6 +323,19 @@ def run(
         outcomes = plan_greenlit(repo_root, client, tracer, on_outcome=planned)
         if outcomes:
             typer.echo(f"Planned {sum(o.planned for o in outcomes)} of {len(outcomes)} greenlit POC(s)")
+        ops.commit_ledger(repo_root, f"run {tracer.run_id}: plans")  # a plan is a commit point (PRD §13)
+
+        from .orchestrator.build import advance_pocs
+        from .sandbox.docker import docker_available
+
+        marks_build = {"built": "+", "waiting": "?", "unavailable": "!", "needs-attention": "!"}
+        if any(e.status.value in ("planned", "in-progress", "awaiting-approval") for e in list_entries(repo_root)):
+            if not docker_available():
+                typer.echo("Build: skipped, Docker isn't running (the Builder only runs in its sandbox)")
+            else:
+                typer.echo("Building:")
+                advance_pocs(repo_root, client, tracer, on_outcome=lambda o: typer.echo(
+                    f"  {marks_build[o.state]} {o.state:15} {o.candidate_id}: {o.detail}"))
     commit = ops.commit_ledger(repo_root, f"run {tracer.run_id}")
     if commit.committed_anything:
         typer.echo(f"Ledger: {commit.commit_status}")
@@ -434,6 +447,110 @@ def abandon(
     result = _ops_call(lambda ops: ops.abandon_poc(repo_root, candidate_id, reason, discard))
     typer.echo(f"Abandoned {candidate_id}: {result.isolation_note}"
                + (f"; branch {result.kept_branch} kept" if result.kept_branch else ""))
+
+
+@app.command()
+def replan(
+    candidate_id: str = typer.Argument(..., help="A planned POC that hasn't started building."),
+    reason: str = typer.Option(..., "--reason", help="Why the plan is being revised, kept with the new plan."),
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+) -> None:
+    """Ask the Planner for a revised plan (plan.v<n>.yaml); the earlier plan is kept."""
+    from . import brief as brief_module
+    from . import ops
+    from .agents.planner import plan_candidate
+    from .llm import LLMClient
+    from .trace import Tracer
+
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
+    entry = _ops_call(lambda ops: ops.load_candidate(repo_root, candidate_id))
+    if entry.status.value != "planned":
+        typer.echo(f"Refused: {candidate_id} is {entry.status.value}; only a planned POC can be re-planned.")
+        raise typer.Exit(code=1)
+    tracer = Tracer.for_run(repo_root)
+    outcome = plan_candidate(repo_root, LLMClient(config.llm, tracer), tracer, entry,
+                             brief_module.latest_approved(repo_root), revision_reason=reason)
+    typer.echo(f"{'Re-planned' if outcome.planned else 'Not re-planned'} {candidate_id}: {outcome.detail}")
+    ops.commit_ledger(repo_root, f"replan {candidate_id}")
+    typer.echo(f"Trace: teletran trace --path {path} {tracer.run_id}")
+
+
+@app.command()
+def build(path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml.")) -> None:
+    """Advance the POCs alone: start planned ones, resume interrupted ones and those
+    whose approval was decided. No collection, review or selection."""
+    from . import ops
+    from .llm import LLMClient
+    from .orchestrator.build import advance_pocs
+    from .sandbox.docker import docker_available
+    from .trace import Tracer
+
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    load_credentials(repo_root)
+    config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
+    if not docker_available():
+        typer.echo("Docker isn't running; the Builder only runs in its sandbox.")
+        raise typer.Exit(code=1)
+    tracer = Tracer.for_run(repo_root)
+    typer.echo(f"Run {tracer.run_id}")
+    outcomes = advance_pocs(repo_root, LLMClient(config.llm, tracer), tracer, on_outcome=lambda o: typer.echo(
+        f"  {o.state:15} {o.candidate_id}: {o.detail}"))
+    if not outcomes:
+        typer.echo("Nothing to build.")
+    commit = ops.commit_ledger(repo_root, f"build {tracer.run_id}")
+    if commit.committed_anything:
+        typer.echo(f"Ledger: {commit.commit_status}")
+    typer.echo(f"Trace: teletran trace --path {path} {tracer.run_id}")
+
+
+@app.command()
+def approvals(
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+    all_: bool = typer.Option(False, "--all", help="Include decided requests."),
+) -> None:
+    """What the Builder is waiting for (PRD §14.3)."""
+    from . import ops
+
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    shown = [a for a in ops.list_approvals(repo_root) if all_ or a.status == "pending"]
+    if not shown:
+        typer.echo("No pending requests." if not all_ else "No requests.")
+    for approval in shown:
+        typer.echo(f"{approval.id}  [{approval.status}]  {approval.kind}: {approval.detail}")
+        if approval.why:
+            typer.echo(f"    why: {approval.why}")
+        if approval.reason:
+            typer.echo(f"    decision: {approval.reason}")
+
+
+@app.command()
+def approve(
+    approval_id: str = typer.Argument(..., help="From `teletran approvals`."),
+    note: str = typer.Option("", "--note", help="Passed to the Builder with the answer."),
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+) -> None:
+    """Allow a request. The next `teletran run` performs it and resumes the POC."""
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    approval = _ops_call(lambda ops: ops.decide_external_action(repo_root, approval_id, approved=True, reason=note))
+    typer.echo(f"Approved {approval.id}: {approval.kind} {approval.detail}. The next run resumes {approval.poc_id}.")
+
+
+@app.command()
+def deny(
+    approval_id: str = typer.Argument(..., help="From `teletran approvals`."),
+    reason: str = typer.Option(..., "--reason", help="Told to the Builder, which works around it."),
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+) -> None:
+    """Refuse a request. The next `teletran run` resumes the POC with the reason."""
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    approval = _ops_call(lambda ops: ops.decide_external_action(repo_root, approval_id, approved=False, reason=reason))
+    typer.echo(f"Denied {approval.id}. The next run resumes {approval.poc_id} without it.")
 
 
 def _set_autonomy(path: Path, enabled: bool) -> None:

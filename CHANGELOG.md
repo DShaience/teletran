@@ -7,6 +7,32 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **Sandbox, Builder and the orchestrator (Phase 13f; PRD §13-15).** `teletran run`
+  now builds what it plans; `teletran build` advances POCs alone.
+  - The Builder's commands run in a Docker container per build: no network,
+    read-only root, only the worktree writable at `/work`, all capabilities
+    dropped, memory, CPU and PID limits, a timeout per command. `.deps/`, `.data/`
+    and `.git` are read-only inside it. `tests/sandbox` (`-m docker`) checks each
+    claim against a real engine.
+  - Packages install without asking, after a PyPI check that refuses a name that
+    doesn't exist or first appeared under `min_package_age_days` ago, in a
+    separate container that has the network and sees only `.deps/`. Torch comes
+    from the CPU index. Downloads from `fetch_domains` happen without asking;
+    anything else waits for `teletran approve` / `deny` (`teletran approvals`
+    lists them).
+  - LangGraph owns execution state: a SQLite checkpoint after every model call
+    and every tool batch, so a stopped build resumes at its last step;
+    `interrupt()` is the approval queue. Step, time and repeated-call limits are
+    enforced. The orchestrator commits each changed step to the POC branch, with
+    hooks off and the worktree's `.git` link checked first.
+  - `teletran replan <id> --reason` writes `plan.v<n>.yaml`. The Planner is now
+    told to measure quality against ground truth when the repo has it.
+  - Retired: `state.py`, `run-state.json`, `start_build_checkpoint` (and its MCP
+    tool), and the unused `tech_stack` and `reviewers` config fields.
+  - Live on the T4C clone: 30 Builder steps, five commits on the POC branch, and
+    a pause for model weights, after fixing a Hugging Face CDN redirect the
+    allow-list didn't cover.
+
 - **Selector, Planner and the new statuses (Phase 13e; PRD §8, §12.3).** After the
   challenge, `teletran run` selects and plans.
   - The Selector is code: `scored`, not stale, not in cooldown, and a weighted

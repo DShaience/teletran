@@ -1,6 +1,6 @@
 ---
 area: project
-status: open — mostly resolved by PRD revision 2; two items remain
+status: open — resolved by Phase 13e except the post-Phase-13 re-check
 size: small per item
 raised: 2026-09-14, found while writing the handover; verified against the code 2026-09-19; re-sorted 2026-11-29
 ---
@@ -19,9 +19,9 @@ it, or delete the promise.**
 |---|---|
 | `max_pocs_to_greenlight`, `auto_mode` | **Replaced.** Unattended operation is now the design; the caps are `autonomy.max_builds_per_cycle`, `max_active_pocs` and `enabled` (PRD §8), built in Phase 13e |
 | Per-POC PRD, `prd_path` | **Replaced** by the Planner's `plan.yaml` and `plan_path` (PRD §12.3), Phase 13e |
-| `tech_stack`, `reviewers` | **Deleted** from the PRD. The config fields go in 13e with the schema bump |
+| `tech_stack`, `reviewers` | **Deleted** from the PRD and, in 13f, from the config model (old files still load) |
 | Advisory build guardrails, the "silent POC" gap | **Replaced** by enforced budgets in the orchestrator (PRD §14.4); a POC can't go silent when Teletran runs the loop itself |
-| Reject cooldown (`cooldown_until`) | **Still open.** The field exists and is never written. The Selector must honour it (PRD §8), so `reject` has to set it: build in 13e |
+| Reject cooldown (`cooldown_until`) | **Built** in 13e: `teletran reject --days N`; the Selector releases it when it passes |
 
 ## Check again after Phase 13
 

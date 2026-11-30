@@ -25,6 +25,7 @@ SECRET_PATTERNS = (
     "credentials*", "*.keystore", ".netrc", ".npmrc", ".pypirc",
 )
 HIDDEN_DIRS = {".git"}
+SANDBOX_DIRS = {".deps", ".data"}  # a POC's installed packages and downloads: never searched
 
 
 def resolve_inside(root: Path, relative: str) -> Path:
@@ -52,10 +53,14 @@ def is_secret(path: Path) -> bool:
 
 
 class RepoReader:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, include_untracked: bool = False) -> None:
+        """`include_untracked` is for the Builder, whose own new files are untracked
+        until the orchestrator commits them. The Profiler reads only what the repo
+        tracks: an untracked file in someone's checkout may be private."""
         self.root = root.resolve()
+        self.include_untracked = include_untracked
         self.files_read: list[str] = []
-        self._chunks_shown: set[tuple[str, int]] = set()
+        self._chunks_shown: set[tuple[str, int, int]] = set()
 
     def _rel(self, path: Path) -> str:
         return path.relative_to(self.root).as_posix() or "."
@@ -63,10 +68,11 @@ class RepoReader:
     def tracked_files(self) -> list[str]:
         try:
             out = subprocess.run(
-                ["git", "-C", str(self.root), "ls-files", "-z"],
+                ["git", "-C", str(self.root), "ls-files", "-z"]
+                + (["--cached", "--others", "--exclude-standard"] if self.include_untracked else []),
                 capture_output=True, check=True,
             ).stdout.decode("utf-8", errors="replace")
-            files = [p for p in out.split("\0") if p]
+            files = [p for p in out.split("\0") if p and p.split("/")[0] not in SANDBOX_DIRS]
             if files:
                 return files
         except (OSError, subprocess.CalledProcessError):
@@ -107,11 +113,13 @@ class RepoReader:
         start = max(int(args.get("start_line") or 1), 1)
         end = min(start + MAX_READ_LINES - 1, len(lines))
         rel = self._rel(target)
-        if (rel, start) in self._chunks_shown:
+        # Keyed on the file's mtime too: after the Builder edits a file, it must see the new text.
+        chunk = (rel, start, target.stat().st_mtime_ns)
+        if chunk in self._chunks_shown:
             # Seen live: the model re-read an 18k-character file it already had, and the
             # wasted context is what pushed it past where it reasons well.
             return f"{rel} (from line {start}) is already in this conversation above; use that copy."
-        self._chunks_shown.add((rel, start))
+        self._chunks_shown.add(chunk)
         if rel not in self.files_read:
             self.files_read.append(rel)
         body = "\n".join(f"{n:>5}  {lines[n - 1]}" for n in range(start, end + 1))

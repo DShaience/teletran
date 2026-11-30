@@ -49,7 +49,9 @@ def _opening(repo_root: Path, entry: LedgerEntry, approved) -> str:
 
 
 def plan_candidate(repo_root: Path, client: LLMClient, tracer: Tracer, entry: LedgerEntry,
-                   approved: brief_module.ProductBrief) -> PlannerResult:
+                   approved: brief_module.ProductBrief, *, revision_reason: Optional[str] = None) -> PlannerResult:
+    """`revision_reason` re-plans a POC that is planned but not yet building: the new
+    plan is plan.v<n>.yaml, and the earlier one stays (PRD §12.3)."""
     config = ops.config_for(repo_root)
     max_steps = config.llm.for_role(ROLE).max_steps or 10
     tracer = tracer.bind(role=ROLE, candidate_id=entry.id)
@@ -60,7 +62,8 @@ def plan_candidate(repo_root: Path, client: LLMClient, tracer: Tracer, entry: Le
 
     def submit(args: dict) -> str:
         try:
-            result = ops.submit_plan(repo_root, entry.id, args, run_id=tracer.run_id or "")
+            result = ops.submit_plan(repo_root, entry.id, args, run_id=tracer.run_id or "",
+                                     revision_reason=revision_reason)
         except ops.OpsError as exc:
             raise ToolError(str(exc)) from exc
         return result.entry.plan_path or ""
@@ -91,7 +94,7 @@ def plan_candidate(repo_root: Path, client: LLMClient, tracer: Tracer, entry: Le
         finishes=True,
     )]
     system = PROMPT.read_text(encoding="utf-8").format(budget=config.builder_budget_minutes, max_steps=max_steps)
-    tracer.event(TRANSITION, stage="plan_start")
+    tracer.event(TRANSITION, stage="plan_start", revision_reason=revision_reason)
     try:
         result = run_tool_loop(
             client, ROLE,
@@ -106,6 +109,9 @@ def plan_candidate(repo_root: Path, client: LLMClient, tracer: Tracer, entry: Le
                  steps=result.steps)
     if result.finished:
         return PlannerResult(entry.id, True, result.value, steps=result.steps, plan_path=result.value)
+    if revision_reason:
+        return PlannerResult(entry.id, False, f"no revised plan ({result.stop_reason}); the earlier plan stands",
+                             steps=result.steps)
     ops.mark_needs_attention(repo_root, entry.id, f"the Planner ended without a plan: {result.stop_reason}")
     return PlannerResult(entry.id, False, f"needs attention: {result.stop_reason}", steps=result.steps)
 

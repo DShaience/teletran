@@ -15,7 +15,6 @@ from typing import Callable, Optional
 from mcp.server import MCPServer
 
 from .. import ops
-from ..models import SelfCheck
 
 
 def _reply(action: Callable[[], str]) -> str:
@@ -259,36 +258,6 @@ def register(server: MCPServer, repo_root: Path) -> None:
         def action() -> str:
             entry = ops.dismiss(repo_root, candidate_id, reason)
             return f"dismissed {candidate_id}: {entry.decision_reason}{_uncommitted_note()}"
-
-        return _reply(action)
-
-    @server.tool()
-    def start_build_checkpoint(
-        candidate_id: str,
-        step: str,
-        on_track: bool,
-        resource_trend: str = "",
-        data_handling_note: str = "",
-        deviation: Optional[str] = None,
-    ) -> str:
-        """Checkpoint Builder progress, with the introspection self-check that makes
-        drift visible (PRD §14). This is checkpoint-gated and advisory, not enforced:
-        Teletran can flag budget/deviation, not stop a runaway session mid-flight."""
-
-        def action() -> str:
-            result = ops.start_build_checkpoint(
-                repo_root,
-                candidate_id,
-                step,
-                SelfCheck(
-                    on_track=on_track,
-                    resource_trend=resource_trend,
-                    data_handling_note=data_handling_note,
-                    deviation=deviation,
-                ),
-            )
-            flag_text = f" [{', '.join(result.flags)}]" if result.flags else ""
-            return f"checkpoint recorded for {candidate_id} at step {step!r}{flag_text}"
 
         return _reply(action)
 
