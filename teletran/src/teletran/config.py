@@ -82,7 +82,7 @@ DEFAULT_ROLES: dict[str, dict] = {
     "critic": {"thinking": True, "max_tokens": 16000},
     "planner": {"thinking": True, "max_tokens": 6000, "max_steps": 10},
     "builder": {"thinking": True, "max_tokens": 8000, "max_steps": 40},
-    "evaluator": {"thinking": True, "max_tokens": 4000},
+    "evaluator": {"thinking": True, "max_tokens": 8000},
 }
 
 

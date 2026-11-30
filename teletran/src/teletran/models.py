@@ -280,12 +280,24 @@ class LedgerEntry(BaseModel):
     greenlit_at: Optional[datetime] = None
     build_started_at: Optional[datetime] = None
     built_at: Optional[datetime] = None
-    """When the Builder stopped; the Evaluator (Phase 13g) takes it from there."""
+    """When the Builder's current round stopped; the Evaluator takes it from there.
+    None again when the Evaluator sends the POC back for another round."""
     build_stop_reason: Optional[str] = None
     build_summary: Optional[str] = None
     build_steps: int = 0
+    """Builder steps across every round."""
+    build_minutes: float = 0.0
+    """Builder working time across every round (model calls and tool calls)."""
+    build_installed: dict[str, str] = Field(default_factory=dict)
+    """Packages installed for the POC, name -> resolved version (PRD §14.3)."""
+    eval_round: int = 0
+    """Evaluations done so far; round n+1's Builder works on round n's feedback."""
+    builder_feedback: Optional[str] = None
+    """The Evaluator's feedback for the Builder's next round."""
+    evaluations: list[Evaluation] = Field(default_factory=list)
     outcome_summary: Optional[str] = None
     recommendation: Optional[str] = None
+    report_path: Optional[str] = None
 
 
 class Approval(BaseModel):
@@ -317,6 +329,48 @@ class PlanCheck(BaseModel):
     """Optionally, a regex the command's output must also match."""
 
 
+class CheckResult(BaseModel):
+    """One success check, run by the Evaluator exactly as the plan wrote it."""
+
+    description: str
+    check: str
+    exit_code: int
+    timed_out: bool = False
+    expect_output: Optional[str] = None
+    output_matched: Optional[bool] = None
+    """None when the plan set no expect_output."""
+    excerpt: str = ""
+    seconds: float = 0.0
+
+    @property
+    def passed(self) -> bool:
+        return self.exit_code == 0 and self.output_matched is not False
+
+
+class KillJudgement(BaseModel):
+    criterion: str
+    hit: bool
+    evidence: str
+
+
+class Evaluation(BaseModel):
+    """One Evaluator round (PRD §14.4): the checks' mechanical results, then the verdict."""
+
+    round: int
+    at: datetime
+    run_id: str = ""
+    checks: list[CheckResult]
+    analysis: str = ""
+    weakened: dict[str, str] = Field(default_factory=dict)
+    """Check number -> why the Evaluator judged it weakened, or not measuring what it claims."""
+    kill_criteria: list[KillJudgement] = Field(default_factory=list)
+    status: str
+    """completed-pass, completed-fail, inconclusive, killed-early, or "retry"."""
+    feedback: str = ""
+    summary: str = ""
+    recommendation: Optional[str] = None
+
+
 class POCPlan(BaseModel):
     """The Planner's plan (PRD §12.3): written before the Builder starts, so the
     Evaluator judges against criteria fixed in advance rather than its own impression."""
@@ -335,3 +389,6 @@ class POCPlan(BaseModel):
     dependencies: list[str] = Field(default_factory=list)
     budget_minutes: int
     revision_reason: Optional[str] = None
+
+
+LedgerEntry.model_rebuild()  # it names Evaluation, defined below it

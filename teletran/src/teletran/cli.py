@@ -325,17 +325,14 @@ def run(
             typer.echo(f"Planned {sum(o.planned for o in outcomes)} of {len(outcomes)} greenlit POC(s)")
         ops.commit_ledger(repo_root, f"run {tracer.run_id}: plans")  # a plan is a commit point (PRD §13)
 
-        from .orchestrator.build import advance_pocs
         from .sandbox.docker import docker_available
 
-        marks_build = {"built": "+", "waiting": "?", "unavailable": "!", "needs-attention": "!"}
         if any(e.status.value in ("planned", "in-progress", "awaiting-approval") for e in list_entries(repo_root)):
             if not docker_available():
                 typer.echo("Build: skipped, Docker isn't running (the Builder only runs in its sandbox)")
             else:
-                typer.echo("Building:")
-                advance_pocs(repo_root, client, tracer, on_outcome=lambda o: typer.echo(
-                    f"  {marks_build[o.state]} {o.state:15} {o.candidate_id}: {o.detail}"))
+                typer.echo("Building and evaluating:")
+                _build_and_evaluate(repo_root, client, tracer)
     commit = ops.commit_ledger(repo_root, f"run {tracer.run_id}")
     if commit.committed_anything:
         typer.echo(f"Ledger: {commit.commit_status}")
@@ -387,7 +384,10 @@ def status(
     typer.echo(f"Autonomy: {'on' if config.autonomy.enabled else 'PAUSED'}; build threshold "
                f"{config.autonomy.build_threshold:g}; {len(live)} of {config.autonomy.max_active_pocs} POC slot(s) used")
     for entry in live:
-        typer.echo(f"  {entry.status.value:17} {entry.id}" + (f"  {entry.plan_path}" if entry.plan_path else ""))
+        state = entry.status.value
+        if entry.status.value == "in-progress":
+            state = "built, to evaluate" if entry.built_at else f"building, round {entry.eval_round + 1}"
+        typer.echo(f"  {state:19} {entry.id}" + (f"  {entry.plan_path}" if entry.plan_path else ""))
         if entry.status.value == "needs-attention" and entry.decision_reason:
             typer.echo(f"                    {entry.decision_reason[:110]}")
     runs = list_runs(repo_root)
@@ -477,13 +477,26 @@ def replan(
     typer.echo(f"Trace: teletran trace --path {path} {tracer.run_id}")
 
 
+def _build_and_evaluate(repo_root: Path, client, tracer) -> tuple[list, list]:
+    from .orchestrator.evaluate import build_and_evaluate
+
+    marks = {"built": "+", "waiting": "?", "unavailable": "!", "needs-attention": "!", "retry": "~",
+             "completed-pass": "+", "completed-fail": "-", "inconclusive": "?", "killed-early": "x"}
+    return build_and_evaluate(
+        repo_root, client, tracer,
+        on_build=lambda o: typer.echo(f"  {marks.get(o.state, ' ')} {'build: ' + o.state:23} {o.candidate_id}: "
+                                      f"{o.detail}"),
+        on_evaluation=lambda o: typer.echo(f"  {marks.get(o.state, ' ')} {'verdict: ' + o.state:23} "
+                                           f"{o.candidate_id}: {o.detail}"))
+
+
 @app.command()
 def build(path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml.")) -> None:
     """Advance the POCs alone: start planned ones, resume interrupted ones and those
-    whose approval was decided. No collection, review or selection."""
+    whose approval was decided, and evaluate what the Builder stopped on. No
+    collection, review or selection."""
     from . import ops
     from .llm import LLMClient
-    from .orchestrator.build import advance_pocs
     from .sandbox.docker import docker_available
     from .trace import Tracer
 
@@ -496,10 +509,9 @@ def build(path: Path = typer.Option(Path("."), "--path", help="Repo root contain
         raise typer.Exit(code=1)
     tracer = Tracer.for_run(repo_root)
     typer.echo(f"Run {tracer.run_id}")
-    outcomes = advance_pocs(repo_root, LLMClient(config.llm, tracer), tracer, on_outcome=lambda o: typer.echo(
-        f"  {o.state:15} {o.candidate_id}: {o.detail}"))
-    if not outcomes:
-        typer.echo("Nothing to build.")
+    built, evaluated = _build_and_evaluate(repo_root, LLMClient(config.llm, tracer), tracer)
+    if not built and not evaluated:
+        typer.echo("Nothing to build or evaluate.")
     commit = ops.commit_ledger(repo_root, f"build {tracer.run_id}")
     if commit.committed_anything:
         typer.echo(f"Ledger: {commit.commit_status}")

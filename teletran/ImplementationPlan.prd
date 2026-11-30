@@ -215,7 +215,7 @@ whose output Teletran can already check mechanically.
   a size not divisible by 32. The plan didn't fit its checks to a CPU-only sandbox;
   carried into 13g (the Planner must be told the sandbox's CPU, memory and command
   limits, and size its checks to them).
-- **13g — Evaluator and reports.** Run each success check in the sandbox, collect
+- **13g — Evaluator and reports.** *(built; live demo running)* Run each success check in the sandbox, collect
   exit codes and output excerpts, show the Evaluator the checks' results and the
   diff of files they touch, take a schema-constrained verdict, loop back to the
   Builder with feedback up to `max_eval_rounds`, then `report_outcome` and

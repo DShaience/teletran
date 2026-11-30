@@ -93,7 +93,9 @@ def plan_candidate(repo_root: Path, client: LLMClient, tracer: Tracer, entry: Le
         submit,
         finishes=True,
     )]
-    system = PROMPT.read_text(encoding="utf-8").format(budget=config.builder_budget_minutes, max_steps=max_steps)
+    system = PROMPT.read_text(encoding="utf-8").format(
+        budget=config.builder_budget_minutes, max_steps=max_steps, cpus=config.sandbox.cpus,
+        memory=config.sandbox.memory, command_timeout=config.sandbox.command_timeout_seconds)
     tracer.event(TRANSITION, stage="plan_start", revision_reason=revision_reason)
     try:
         result = run_tool_loop(

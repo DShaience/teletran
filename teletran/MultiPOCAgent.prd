@@ -236,7 +236,9 @@ moves into explicit, enforced limits:
   the Selector picks only `scored` candidates.
 - **Budget per POC**: wall-clock minutes (`builder_budget_minutes`), Builder tool
   steps (`llm.roles.builder.max_steps`) and Evaluator rounds
-  (`autonomy.max_eval_rounds`). The orchestrator enforces all three (§14).
+  (`autonomy.max_eval_rounds`). The orchestrator enforces all three (§14). Minutes
+  and steps are per Builder round, so a POC's worst case is
+  (1 + `max_eval_rounds`) × the plan's budget.
 - **Kill switch.** `autonomy.enabled: false` makes `teletran run` stop after
   review; nothing is built. `teletran pause` sets it.
 
@@ -440,7 +442,7 @@ llm:
     critic:   { thinking: true,  max_tokens: 16000 }
     planner:  { thinking: true,  max_tokens: 6000, max_steps: 10 }
     builder:  { thinking: true,  max_tokens: 8000, max_steps: 40 }
-    evaluator:{ thinking: true,  max_tokens: 4000 }
+    evaluator:{ thinking: true,  max_tokens: 8000 }
 review:
   critic_rounds: 1                     # Critic <-> Investigator rounds; ends early with no significant objection (§9.3)
   critic_top_n: 5                      # how much of the ranking is investigated and challenged
@@ -495,6 +497,9 @@ revised plan is a new version, `plan.v2.yaml`, and the reason is recorded).
 - `budget_minutes` — at most `builder_budget_minutes`
 
 A plan with no runnable `check` is refused. Signs of oil have to be observable.
+The Planner and the Builder are told the sandbox's CPUs, memory and per-command
+limit (`sandbox.command_timeout_seconds`), which the checks run under too. Seen live:
+a plan that ran a large model on 20 full-size frames timed out on every attempt.
 Ops refuses, listing every problem at once so the Planner fixes them in one pass:
 
 - a check whose exit code isn't the command's own: `||`, commands after `;`, a
@@ -516,7 +521,25 @@ itself, so the host repo's `git status` stays clean.
 Rendered from the Evaluator's verdict: status, a summary, each success criterion
 with its check command, exit code and an output excerpt, kill criteria evaluated,
 the recommendation (`promote` / `revisit-later` / `drop` / `needs-bigger-poc`),
-budget used, the branch, and the run id whose trace holds the full detail.
+budget used, the branch, and the run id whose trace holds the full detail. Also:
+checks the Evaluator judged weakened and why, its analysis, each earlier round's
+feedback, and the plan's dependencies with their resolved versions.
+
+**The verdict is held to the checks (ops `check_verdict`), every problem listed at
+once, with one retry before the POC goes `needs-attention`:**
+
+- `completed-pass` needs every check to pass mechanically (exit 0, and
+  `expect_output` matched) and none judged weakened. The model may judge a passing
+  check hollow; it may never call a failing check a pass.
+- `killed-early` needs a kill criterion marked hit, with evidence.
+- `retry` needs feedback and a round left (`autonomy.max_eval_rounds`); it sends
+  the POC back to the Builder, whose next round starts a fresh context holding the
+  feedback and the checks' results, in a worktree holding the earlier round's work.
+- `promote` only after a pass.
+
+An outcome commits what the checks wrote to the POC branch, then removes the
+worktree (its `.deps/` can be gigabytes); the branch stays. An unreachable model
+leaves the POC built, to be evaluated next run.
 
 ### 12.5 `poc-results/` Directory
 
@@ -839,6 +862,7 @@ harness work, as the cheapest stability measure available.
 - `teletran run` — one full cycle: collect, review, select, and advance POCs.
   This is what a scheduler calls
 - `teletran build` — advance the POCs alone (start, resume, resume after approval)
+  and evaluate what the Builder stopped on, building again what the Evaluator sends back
 - `teletran replan <id> --reason` — a revised plan for a planned POC (`plan.v<n>.yaml`)
 - `teletran status`, `teletran trace`, `teletran replay` — §10, §18
 - `teletran approvals`, `approve`, `deny` — §14.3

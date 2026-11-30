@@ -7,6 +7,25 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **The Evaluator and reports (Phase 13g; PRD §6, §12.4, §14.4).** A built POC now
+  reaches an outcome. `teletran run` and `teletran build` build, evaluate, and build
+  again what the Evaluator sends back.
+  - Code runs each of the plan's checks in a fresh sandbox, exactly as written.
+    The Evaluator sees the real output, the Builder's account and the branch's diff
+    (the files the checks name first), and returns one schema-constrained verdict.
+  - Ops holds the verdict to the checks: no `completed-pass` over a failed or
+    weakened check, `killed-early` only with a kill criterion hit, `promote` only
+    after a pass, `retry` only with feedback and a round left. A refused verdict
+    gets one retry, then the POC goes `needs-attention`.
+  - A retry sends the POC back to the Builder: a new round with a fresh context
+    holding the feedback, up to `autonomy.max_eval_rounds`.
+  - An outcome writes `report.md` (each check's command, exit code and output,
+    weakened checks, kill criteria, earlier rounds, budget, versions), commits what
+    the checks wrote to the POC branch, and removes the worktree. The branch stays.
+  - The Planner and the Builder are told the sandbox's CPUs, memory and
+    per-command limit. Seen live: a check on 20 full-size frames timed out every time.
+  - `report_outcome`'s MCP tool is removed (13h retires MCP).
+
 - **Sandbox, Builder and the orchestrator (Phase 13f; PRD §13-15).** `teletran run`
   now builds what it plans; `teletran build` advances POCs alone.
   - The Builder's commands run in a Docker container per build: no network,

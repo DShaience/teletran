@@ -11,6 +11,9 @@ written, and judges the POC by their exit codes and output.
   checked first). Files from outside come from `fetch`, into `.data/`, which your
   code reads at /work/.data/. A host outside the allowed list waits for a person.
 - No GPU. CPU only, a few GB of memory. Keep models small and inputs short.
+- Every command, the plan's checks included, is killed after {command_timeout}
+  seconds. Time a run on one small input before running the full check; if the
+  check can't fit, say so in `finish` rather than spending the budget on timeouts.
 - You can't use git; Teletran commits your changes to the POC's branch after each
   step. `.deps/`, `.data/` and `.git` are not yours to write.
 

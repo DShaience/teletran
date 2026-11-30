@@ -29,6 +29,8 @@ from .ledger import list_entries, load_entry, save_entry
 from .models import (
     OBJECTION_TYPES,
     Approval,
+    CheckResult,
+    Evaluation,
     Investigation,
     LedgerEntry,
     Objection,
@@ -549,46 +551,54 @@ def commit_ledger(repo_root: Path, note: str = "") -> LedgerCommit:
 # --------------------------------------------------------------------------- build
 
 
-def report_outcome(
-    repo_root: Path,
-    candidate_id: str,
-    *,
-    status: str,
-    evidence: str,
-    summary: str,
-    recommendation: str,
-) -> OutcomeResult:
-    """Record a final outcome: writes report.md, updates the ledger, commits both."""
+def report_outcome(repo_root: Path, candidate_id: str, evaluation: Evaluation) -> OutcomeResult:
+    """Record a POC's final outcome (PRD §12.4): the evaluation joins the entry,
+    report.md is written, the worktree is reclaimed (its branch kept) and the ledger
+    committed. Only a built POC awaiting evaluation gets an outcome."""
     entry = load_candidate(repo_root, candidate_id)
-    allowed = ", ".join(s.value for s in TERMINAL_OUTCOME_STATUSES)
+    if evaluation.status not in FINAL_OUTCOMES:
+        raise OpsError(f"status must be one of: {', '.join(FINAL_OUTCOMES)}")
+    if evaluation.recommendation not in RECOMMENDATIONS:
+        raise OpsError(f"recommendation must be one of: {', '.join(RECOMMENDATIONS)}")
+    if not awaiting_evaluation(entry):
+        raise OpsError(f"{candidate_id} is {entry.status.value}"
+                       + (" and still building" if entry.status == POCStatus.IN_PROGRESS else "")
+                       + "; only a built POC awaiting evaluation gets an outcome")
     try:
-        outcome_status = POCStatus(status)
-    except ValueError as exc:
-        raise OpsError(f"status must be one of: {allowed}") from exc
-    if outcome_status not in TERMINAL_OUTCOME_STATUSES:
-        raise OpsError(f"status must be one of: {allowed}")
+        plan = load_plan(repo_root, entry)
+    except OpsError:
+        plan = None
 
-    report_dir = repo_root / "poc-results" / candidate_id
-    report_dir.mkdir(parents=True, exist_ok=True)
-    report_path = report_dir / "report.md"
-    report_path.write_text(
-        f"# {entry.title}\n\n"
-        f"**Status:** {outcome_status.value}\n\n"
-        f"## Summary\n\n{summary}\n\n"
-        f"## Evidence\n\n{evidence}\n\n"
-        f"## Recommendation\n\n{recommendation}\n",
-        encoding="utf-8",
-    )
+    entry.evaluations.append(evaluation)
+    entry.eval_round += 1
+    entry.status = POCStatus(evaluation.status)
+    entry.outcome_summary = evaluation.summary.strip()
+    entry.recommendation = evaluation.recommendation
+    entry.builder_feedback = None
+    report_path = repo_root / "poc-results" / candidate_id / "report.md"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(render_report(entry, plan, evaluation), encoding="utf-8")
+    entry.report_path = report_path.relative_to(repo_root).as_posix()
 
-    entry.status = outcome_status
-    entry.outcome_summary = summary
-    entry.recommendation = recommendation
+    # The worktree goes (its .deps can be gigabytes); the branch, with everything
+    # committed, stays. What the checks wrote is committed to the branch first.
+    if entry.isolation_path and Path(entry.isolation_path).exists():
+        worktree = Path(entry.isolation_path)
+        try:
+            if entry.isolation_mode == "branch":
+                git_ops.commit_poc_step(repo_root, worktree, f"Evaluation round {evaluation.round}: the checks' outputs")
+            git_ops.remove_poc_isolation(repo_root, entry.isolation_mode or "branch", worktree,
+                                         discard_uncommitted=True)
+            entry.isolation_path = None
+            entry.isolation_mode = None
+        except Exception as exc:  # noqa: BLE001 -- the outcome stands; the worktree can go by hand
+            entry.decision_reason = f"the worktree at {worktree} couldn't be removed: {exc}"
     save_entry(repo_root, entry)
 
     config = config_for(repo_root)
     commit_status = git_ops.commit_base_branch(
         repo_root,
-        f"Report outcome for {candidate_id}: {outcome_status.value}",
+        f"Report outcome for {candidate_id}: {evaluation.status}",
         ["poc-results/ledger", f"poc-results/{candidate_id}"],
         config.base_branch,
     )
@@ -1077,18 +1087,151 @@ def load_plan(repo_root: Path, entry: LedgerEntry) -> POCPlan:
     return POCPlan.model_validate(yaml.safe_load((repo_root / entry.plan_path).read_text(encoding="utf-8")))
 
 
-def record_build(repo_root: Path, candidate_id: str, *, stop_reason: str, summary: str, steps: int) -> LedgerEntry:
-    """The Builder stopped: finished, or out of steps or time. Either way the
-    Evaluator runs the plan's checks next; what a budget stop built may still pass."""
+def record_build(repo_root: Path, candidate_id: str, *, stop_reason: str, summary: str, steps: int,
+                 minutes: float = 0.0, installed: Optional[dict[str, str]] = None) -> LedgerEntry:
+    """The Builder's round stopped: finished, or out of steps or time. Either way the
+    Evaluator runs the plan's checks next; what a budget stop built may still pass.
+    Steps and minutes are the round's, and add up across rounds."""
     entry = load_candidate(repo_root, candidate_id)
     if entry.status != POCStatus.IN_PROGRESS:
         raise OpsError(f"{candidate_id} is {entry.status.value}, not in progress")
     entry.built_at = datetime.now(timezone.utc)
     entry.build_stop_reason = stop_reason
     entry.build_summary = summary.strip()
-    entry.build_steps = steps
+    entry.build_steps += steps
+    entry.build_minutes = round(entry.build_minutes + minutes, 1)
+    entry.build_installed.update(installed or {})
     save_entry(repo_root, entry)
     return entry
+
+
+# --------------------------------------------------------------------------- evaluation
+
+FINAL_OUTCOMES = ("completed-pass", "completed-fail", "inconclusive", "killed-early")
+RECOMMENDATIONS = ("promote", "revisit-later", "drop", "needs-bigger-poc")
+
+
+def awaiting_evaluation(entry: LedgerEntry) -> bool:
+    return entry.status == POCStatus.IN_PROGRESS and entry.built_at is not None
+
+
+def check_verdict(verdict: dict, checks: list[CheckResult], kill_criteria: list[str], rounds_left: int) -> list[str]:
+    """Why the Evaluator's verdict can't stand, every reason at once (PRD §6: it judges
+    against real command output). The model may judge a passing check hollow; it may
+    never call a failing check a pass."""
+    problems = []
+    status = verdict.get("status")
+    if status not in (*FINAL_OUTCOMES, "retry"):
+        problems.append(f"status must be one of {', '.join(FINAL_OUTCOMES)} or retry")
+    weakened = verdict.get("weakened_checks") or []
+    for item in weakened:
+        if not 1 <= int(item.get("check", 0)) <= len(checks):
+            problems.append(f"weakened_checks names check {item.get('check')}; the checks are numbered 1-{len(checks)}")
+    kills = verdict.get("kill_criteria") or []
+    for item in kills:
+        if not 1 <= int(item.get("criterion", 0)) <= len(kill_criteria):
+            problems.append(f"kill_criteria names criterion {item.get('criterion')}; the plan has "
+                            f"{len(kill_criteria)} (numbered from 1)")
+    if status == "completed-pass":
+        failed = [f"check {i} ({'timed out' if c.timed_out else f'exit {c.exit_code}'}"
+                  + (", output didn't match expect_output" if c.output_matched is False else "") + ")"
+                  for i, c in enumerate(checks, 1) if not c.passed]
+        if failed:
+            problems.append("completed-pass needs every check to pass, and " + "; ".join(failed)
+                            + " didn't. Choose completed-fail, inconclusive, killed-early or retry.")
+        if weakened:
+            problems.append("completed-pass can't stand with a check you judged weakened")
+    if status == "killed-early" and not any(item.get("hit") for item in kills):
+        problems.append("killed-early needs a kill criterion marked hit, with its evidence")
+    if status == "retry":
+        if rounds_left <= 0:
+            problems.append("no Builder rounds are left (autonomy.max_eval_rounds); choose a final status")
+        if not str(verdict.get("feedback") or "").strip():
+            problems.append("retry needs feedback: what the Builder should do differently")
+    elif verdict.get("recommendation") not in RECOMMENDATIONS:
+        problems.append(f"recommendation must be one of {', '.join(RECOMMENDATIONS)}")
+    elif verdict.get("recommendation") == "promote" and status != "completed-pass":
+        problems.append("only a completed-pass can be recommended for promotion")
+    if not str(verdict.get("summary") or "").strip():
+        problems.append("summary is empty")
+    return problems
+
+
+def return_to_builder(repo_root: Path, candidate_id: str, evaluation: Evaluation) -> LedgerEntry:
+    """The Evaluator sent the POC back: the next run's Builder round starts on its feedback."""
+    entry = load_candidate(repo_root, candidate_id)
+    if not awaiting_evaluation(entry):
+        raise OpsError(f"{candidate_id} isn't built and awaiting evaluation")
+    config = config_for(repo_root)
+    if entry.eval_round >= config.autonomy.max_eval_rounds:
+        raise OpsError(f"{candidate_id} has used its {config.autonomy.max_eval_rounds} Builder retries")
+    entry.evaluations.append(evaluation)
+    entry.eval_round += 1
+    entry.builder_feedback = evaluation.feedback.strip()
+    entry.built_at = None
+    save_entry(repo_root, entry)
+    return entry
+
+
+def _fence(text: str) -> str:
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}\n{text.rstrip()}\n{fence}"
+
+
+def render_report(entry: LedgerEntry, plan: Optional[POCPlan], evaluation: Evaluation) -> str:
+    """poc-results/<id>/report.md (PRD §12.4), from the final evaluation."""
+    weakened = evaluation.weakened
+    lines = [f"# {entry.title}", "",
+             f"**Status:** {evaluation.status}  ",
+             f"**Recommendation:** {evaluation.recommendation}  ",
+             f"**Source:** {entry.source}", "",
+             "## Summary", "", evaluation.summary.strip(), ""]
+    if plan is not None:
+        lines += ["## Hypothesis", "", plan.hypothesis.strip(), ""]
+    lines += ["## Success criteria", ""]
+    for i, check in enumerate(evaluation.checks, 1):
+        result = "timed out" if check.timed_out else f"exit {check.exit_code}"
+        if check.output_matched is not None:
+            result += ", output " + ("matched" if check.output_matched else "did NOT match") + \
+                      f" `{check.expect_output}`"
+        verdict = "pass" if check.passed else "fail"
+        if str(i) in weakened:
+            verdict += f"; judged weakened by the Evaluator: {weakened[str(i)]}"
+        lines += [f"### {i}. {check.description}", "", f"`{check.check}`: {result} ({verdict}, "
+                  f"{check.seconds:.0f}s)", "", _fence(check.excerpt or "(no output)"), ""]
+    if evaluation.kill_criteria:
+        lines += ["## Kill criteria", ""]
+        lines += [f"- {'**hit**' if k.hit else 'not hit'}: {k.criterion}. {k.evidence}".rstrip()
+                  for k in evaluation.kill_criteria]
+        lines.append("")
+    if evaluation.analysis.strip():
+        lines += ["## The Evaluator's analysis", "", evaluation.analysis.strip(), ""]
+    earlier = [e for e in entry.evaluations if e is not evaluation]
+    if earlier:
+        lines += ["## Earlier rounds", ""]
+        for e in earlier:
+            passed = sum(c.passed for c in e.checks)
+            lines.append(f"- Round {e.round}: {passed}/{len(e.checks)} check(s) passed; sent back: "
+                         f"{' '.join(e.feedback.split())}")
+        lines.append("")
+    lines += ["## Budget and provenance", "",
+              f"- Builder: {entry.build_steps} step(s), {entry.build_minutes:g} minute(s) over "
+              f"{entry.eval_round} round(s); the last stopped because: {entry.build_stop_reason}",
+              f"- Plan: `{entry.plan_path}`" + (f", budget {plan.budget_minutes} minutes a round" if plan else ""),
+              f"- Branch: `{entry.branch}`" if entry.branch else "- Branch: none (a workspace copy)",
+              f"- Trace: `teletran trace {evaluation.run_id}`"]
+    if entry.build_installed:
+        def key(name: str) -> str:
+            return re.sub(r"[-_.]+", "-", name).lower()
+
+        wanted = {key(re.split(r"[\s\[<>=!~;]", d, maxsplit=1)[0]) for d in (plan.dependencies if plan else [])}
+        named = [f"{n}=={v}" for n, v in sorted(entry.build_installed.items()) if key(n) in wanted]
+        lines.append(f"- Installed: {', '.join(named) or 'see the trace'} "
+                     f"({len(entry.build_installed)} packages in the environment)")
+    lines += ["", "Read the diff on the branch before promoting anything: the Builder wrote the code "
+              "its checks run (PRD §14.5).", ""]
+    return "\n".join(lines)
 
 
 def approvals_dir(repo_root: Path) -> Path:

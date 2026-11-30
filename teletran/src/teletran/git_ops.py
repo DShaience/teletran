@@ -230,6 +230,40 @@ def commit_poc_step(repo_root: Path, worktree: Path, message: str) -> tuple[str,
     return _run_git(worktree, ["rev-parse", "--short", "HEAD"]).stdout.strip(), left_out
 
 
+def poc_diff(repo_root: Path, worktree: Path, base_branch: str, first: list[str], limit: int) -> str:
+    """What the POC branch changed since it left the base branch, for the Evaluator
+    (PRD §14.5): a stat, then each file's diff, the files in `first` (the ones the
+    checks name) before the rest, cut at `limit` characters. No external diff or
+    textconv drivers: git runs here on the host."""
+    check_worktree_link(repo_root, worktree)
+    since = f"{base_branch}...HEAD"
+    plain = ["diff", "--no-ext-diff", "--no-textconv", "--no-color"]
+
+    def git(*args: str) -> str:
+        result = subprocess.run(["git", *args], cwd=worktree, capture_output=True, encoding="utf-8",
+                                errors="replace", check=False)
+        return result.stdout
+
+    names = [n for n in git(*plain, "--name-only", since).splitlines() if n.strip()]
+    if not names:
+        return "The POC branch changes no files."
+    ordered = [n for n in first if n in names] + [n for n in names if n not in first]
+    parts = [git(*plain, "--stat=120", since).rstrip()]
+    used = len(parts[0])
+    for shown, name in enumerate(ordered):
+        diff = git(*plain, since, "--", name)
+        if used + len(diff) > limit:
+            room = limit - used
+            if room > 800:
+                parts.append(diff[:room] + f"\n[... the diff of {name} is cut here]")
+                shown += 1
+            parts.append(f"[{len(ordered) - shown} more file(s) not shown: {', '.join(ordered[shown:shown + 20])}]")
+            break
+        parts.append(diff.rstrip())
+        used += len(diff)
+    return "\n\n".join(parts)
+
+
 def _run_git(repo_root: Path, args: list[str], check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", *args],

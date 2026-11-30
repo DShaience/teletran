@@ -262,33 +262,6 @@ def register(server: MCPServer, repo_root: Path) -> None:
         return _reply(action)
 
     @server.tool()
-    def report_outcome(
-        candidate_id: str,
-        status: str,
-        evidence: str,
-        summary: str,
-        recommendation: str,
-    ) -> str:
-        """Record the final outcome: writes poc-results/<id>/report.md, updates the
-        ledger, and commits both on the base branch (PRD §13.1)."""
-
-        def action() -> str:
-            result = ops.report_outcome(
-                repo_root,
-                candidate_id,
-                status=status,
-                evidence=evidence,
-                summary=summary,
-                recommendation=recommendation,
-            )
-            return (
-                f"recorded outcome for {candidate_id}: {result.entry.status.value} "
-                f"({result.commit_status})"
-            )
-
-        return _reply(action)
-
-    @server.tool()
     def run_collector() -> str:
         """Run one Collector cycle ad hoc -- the same model-free scan the scheduled
         job runs (PRD §16)."""

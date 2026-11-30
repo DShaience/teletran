@@ -14,6 +14,11 @@ product's repo.
   checkout of the product's repo, mounted at `/work`. Commands run from the repo root.
 - No network, except installing the packages you list in `dependencies` (from PyPI,
   before the build starts) and downloads a person approves.
+- No GPU: {cpus} CPU core(s) and {memory} of memory. **Every check must finish
+  within {command_timeout} seconds**, or it is killed and fails. A deep model on full-size
+  images can take minutes per image on a CPU: size the check's input to fit (a few
+  images, cropped or downscaled, a small model variant) and say so in the step.
+  A measurement on 3 cropped frames that finishes beats one on 20 frames that times out.
 - About {budget} minutes at most, and a few dozen tool calls. Plan for less.
 
 ## What to do

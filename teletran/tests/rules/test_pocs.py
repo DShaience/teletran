@@ -4,6 +4,7 @@ The guarantees: the main working tree is never disturbed, a branch is never dele
 and uncommitted work is never thrown away without being told to.
 """
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ import pytest
 from helpers import config, entry, git, git_repo
 from teletran import git_ops, ops
 from teletran.ledger import load_entry
-from teletran.models import POCStatus
+from teletran.models import CheckResult, Evaluation, POCStatus
 
 
 @pytest.fixture
@@ -109,25 +110,55 @@ def test_greenlighting_again_reattaches_the_same_branch(repo: Path) -> None:
     assert again.path.exists() and again.entry.branch == first.entry.branch
 
 
-def test_an_outcome_writes_the_report_and_commits_it(repo: Path) -> None:
-    entry(repo, "c1", POCStatus.IN_PROGRESS)
-
-    result = ops.report_outcome(repo, "c1", status="completed-pass", evidence="Worked on 20 samples.",
-                                summary="Signs of oil.", recommendation="promote")
-
-    assert "Signs of oil." in result.report_path.read_text(encoding="utf-8")
-    assert load_entry(repo, "c1").status == POCStatus.COMPLETED_PASS
-    assert "c1" in git(repo, "log", "--oneline", "-1")
+PLAN = {
+    "hypothesis": "If we add a filter, F1 rises.", "approach": "Try it.", "steps": ["Write it", "Run it"],
+    "kill_criteria": [], "dependencies": [], "budget_minutes": 30,
+    "success_criteria": [{"description": "F1 rises", "check": "python poc/eval.py", "expect_output": "F1"}],
+}
 
 
-@pytest.mark.parametrize(("candidate_id", "status", "message"), [
-    ("c1", "greenlit", "status must be one of"),
-    ("c1", "nonsense", "status must be one of"),
-    ("../../../escaped", "completed-pass", "invalid candidate_id"),
+def outcome(status="completed-pass", recommendation="promote") -> Evaluation:
+    check = CheckResult(description="F1 rises", check="python poc/eval.py", exit_code=0, excerpt="F1 0.91")
+    return Evaluation(round=1, at=datetime.now(timezone.utc), run_id="run-1", checks=[check], status=status,
+                      summary="F1 rose to 0.91.", recommendation=recommendation)
+
+
+def built(repo: Path) -> Path:
+    ops.greenlight(repo, "c1")
+    ops.submit_plan(repo, "c1", PLAN)
+    worktree = Path(ops.start_build(repo, "c1").isolation_path)
+    (worktree / "result.txt").write_text("F1 0.91\n", encoding="utf-8")  # a check's output, not yet committed
+    ops.record_build(repo, "c1", stop_reason="finished", summary="done", steps=3)
+    return worktree
+
+
+def test_an_outcome_reports_commits_and_reclaims_the_worktree(repo: Path) -> None:
+    """The worktree goes (its .deps can be gigabytes); the branch, with what the
+    checks wrote committed onto it, stays."""
+    worktree = built(repo)
+
+    result = ops.report_outcome(repo, "c1", outcome())
+
+    report = result.report_path.read_text(encoding="utf-8")
+    assert "`python poc/eval.py`: exit 0" in report and "F1 0.91" in report
+    stored = load_entry(repo, "c1")
+    assert stored.status == POCStatus.COMPLETED_PASS and stored.isolation_path is None
+    assert not worktree.exists()
+    assert "result.txt" in git(repo, "ls-tree", "-r", "--name-only", stored.branch)
+    assert "c1" in git(repo, "log", "--oneline", "-1", "main")
+
+
+@pytest.mark.parametrize(("candidate_id", "given", "built_first", "message"), [
+    ("c1", outcome(), False, "only a built POC awaiting evaluation"),
+    ("c1", outcome(status="retry"), True, "status must be one of"),
+    ("c1", outcome(recommendation="ship it"), True, "recommendation must be one of"),
+    ("../../../escaped", outcome(), False, "invalid candidate_id"),
 ])
-def test_a_refused_outcome_writes_nothing(repo: Path, candidate_id, status, message) -> None:
+def test_a_refused_outcome_writes_nothing(repo: Path, candidate_id, given, built_first, message) -> None:
+    if built_first:
+        built(repo)
     with pytest.raises(ops.OpsError, match=message):
-        ops.report_outcome(repo, candidate_id, status=status, evidence="x", summary="x", recommendation="x")
+        ops.report_outcome(repo, candidate_id, given)
 
-    assert not (repo / "poc-results" / "c1").exists()
+    assert not (repo / "poc-results" / "c1" / "report.md").exists()
     assert not (repo.parent / "escaped").exists()

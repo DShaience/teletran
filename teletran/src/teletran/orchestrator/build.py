@@ -78,8 +78,10 @@ def _first_url(text: str) -> Optional[str]:
 
 
 def thread_id(entry: LedgerEntry) -> str:
+    """One thread per Builder round: a round sent back by the Evaluator starts with a
+    fresh context holding the feedback, not the last round's 40 steps."""
     started = entry.build_started_at.strftime("%Y%m%dT%H%M%S") if entry.build_started_at else "unstarted"
-    return f"poc:{entry.id}:{started}"
+    return f"poc:{entry.id}:{started}" + (f":r{entry.eval_round + 1}" if entry.eval_round else "")
 
 
 def _compact(messages: list[dict]) -> list[dict]:
@@ -94,8 +96,18 @@ def _opening(repo_root: Path, entry: LedgerEntry, plan: POCPlan, prepared: str) 
     plan_text = yaml.safe_dump(plan.model_dump(mode="json", include={
         "hypothesis", "approach", "steps", "success_criteria", "kill_criteria", "dependencies", "budget_minutes"}),
         sort_keys=False, allow_unicode=True)
-    return (f"# The POC: {entry.title}\n\nSource: {entry.source}\n\n# The plan (fixed; you implement it)\n\n"
-            f"{plan_text}\n# Environment\n\n{prepared}\n\n# The repo (a map)\n\n{clip(profile, 8000)}")
+    opening = (f"# The POC: {entry.title}\n\nSource: {entry.source}\n\n# The plan (fixed; you implement it)\n\n"
+               f"{plan_text}\n# Environment\n\n{prepared}\n\n# The repo (a map)\n\n{clip(profile, 8000)}")
+    if entry.builder_feedback and entry.evaluations:
+        last = entry.evaluations[-1]
+        checks = "\n".join(f"- {c.check}: " + ("timed out" if c.timed_out else f"exit {c.exit_code}")
+                           + (", expect_output not matched" if c.output_matched is False else "")
+                           + f"\n  output ends: {' '.join(c.excerpt[-400:].split())}" for c in last.checks)
+        opening += (f"\n\n# Round {entry.eval_round + 1}: the Evaluator sent the POC back\n\n"
+                    f"Your earlier round's files are in the worktree, committed. The checks, as the Evaluator "
+                    f"ran them:\n{checks}\n\nThe Evaluator's feedback:\n<feedback>\n{entry.builder_feedback}\n"
+                    f"</feedback>\n\nStart from what is there; don't rebuild it.")
+    return opening
 
 
 @dataclass
@@ -137,8 +149,9 @@ class Build:
         lines.append("Python 3.12; installed packages are on PATH from /deps/venv. No GPU, no network.")
         prepared = "\n".join(lines)
         self.tracer.event(TRANSITION, stage="build_prepared", detail=prepared)
-        system = PROMPT.read_text(encoding="utf-8").format(max_steps=self.max_steps,
-                                                           budget=self.plan.budget_minutes)
+        system = PROMPT.read_text(encoding="utf-8").format(
+            max_steps=self.max_steps, budget=self.plan.budget_minutes,
+            command_timeout=self.tools.config.command_timeout_seconds)
         entry = load_entry(self.repo_root, self.entry_id)
         return {"messages": [{"role": "system", "content": system},
                              {"role": "user", "content": _opening(self.repo_root, entry, self.plan, prepared)}],
@@ -273,7 +286,8 @@ class Build:
     def close(self, state: BuildState) -> dict:
         stop = state.get("stop") or {"reason": "stopped", "summary": ""}
         ops.record_build(self.repo_root, self.entry_id, stop_reason=stop["reason"], summary=stop["summary"],
-                         steps=state.get("step", 0))
+                         steps=state.get("step", 0), minutes=state.get("seconds", 0) / 60,
+                         installed=self.tools.installed)
         self.tracer.event(TRANSITION, stage="build_end", stop_reason=stop["reason"], steps=state.get("step", 0),
                           minutes=round(state.get("seconds", 0) / 60, 1), installed=self.tools.installed)
         return {}
