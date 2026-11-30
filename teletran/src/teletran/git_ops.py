@@ -108,8 +108,19 @@ def remove_tree(path: Path) -> None:
         target = "\\\\?\\" + target
 
     def writable_then_retry(function, failed, *_):
-        os.chmod(failed, stat.S_IWRITE)
-        function(failed)
+        if function is os.scandir:
+            # Can't be listed: seen live, the venv's lib64, a Linux symlink made in the
+            # container, which Windows can't open (WinError 1920). It's removed as an
+            # entry when its parent is emptied, below.
+            return
+        try:
+            os.chmod(failed, stat.S_IWRITE)
+        except OSError:
+            pass
+        try:
+            function(failed)
+        except OSError:
+            os.unlink(failed)
 
     handler = {"onexc": writable_then_retry} if sys.version_info >= (3, 12) else {"onerror": writable_then_retry}
     shutil.rmtree(target, **handler)
