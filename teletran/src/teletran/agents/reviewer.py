@@ -21,6 +21,7 @@ from ..config import DEFAULT_CONFIG_FILENAME, load_config
 from ..ledger import list_entries
 from ..llm import LLMClient, LLMError
 from ..models import LedgerEntry, POCStatus
+from ..rubric import adoption_signals
 from ..trace import OPS_ERROR, TRANSITION, Tracer
 
 ROLE = "reviewer"
@@ -37,6 +38,10 @@ class ReviewDecision(BaseModel):
     which is the only reasoning it does when thinking is off."""
 
     assessment: str
+    kind: Literal["method", "integration", "archive", "dataset", "other"]
+    underlying_methods: list[str]
+    evidence_level: Literal["none", "self_reported", "corroborated"]
+    evidence_basis: str
     decision: Literal["score", "dismiss"]
     dismiss_reason: str
     relevance: int = _score()
@@ -114,8 +119,41 @@ def candidate_message(approved: brief_module.ProductBrief, entry: LedgerEntry) -
         + json.dumps(candidate, ensure_ascii=False, indent=1)
         + "\n\nSummary:\n"
         + summary
+        + "\n\n"
+        + evidence_section(entry)
         + "\n</candidate>\n"
     )
+
+
+def evidence_section(entry: LedgerEntry) -> str:
+    """What Teletran gathered itself (PRD §9.2): the facts to check the claims against."""
+    evidence = entry.evidence
+    if evidence is None:
+        return "Evidence: not gathered for this candidate. Judge the evidence level from the summary alone."
+    facts = {
+        "peer_reviewed": {True: "yes (journal record)", False: "no (preprint)", None: "unknown"}[evidence.peer_reviewed],
+        "cited_by": evidence.cited_by,
+        "adoption_signals": adoption_signals(evidence) or "none",
+    }
+    if evidence.problems:
+        facts["could_not_check"] = evidence.problems
+    lines = ["Evidence gathered by Teletran:", json.dumps(facts, ensure_ascii=False, indent=1)]
+    repo = evidence.repo
+    if repo is None:
+        # Seen live: "none found" read as "no code exists", and 10 of 22 dismissals said so.
+        lines.append("Code repository: none linked in the summary. That doesn't mean none exists; "
+                     "Teletran hasn't searched for one yet.")
+        return "\n".join(lines)
+    lines.append("Code repository:")
+    lines.append(json.dumps({
+        "url": repo.url, "stars": repo.stars, "forks": repo.forks, "open_issues": repo.open_issues,
+        "created": repo.created_at, "last_push": repo.pushed_at, "archived": repo.archived,
+        "license": repo.license, "notebook_share": repo.notebook_share, "top_level_files": repo.files,
+    }, ensure_ascii=False, indent=1))
+    if repo.dependencies_excerpt:
+        lines.append("Dependencies, " + repo.dependencies_excerpt)
+    lines.append("README excerpt:\n" + (repo.readme_excerpt or "(no README)"))
+    return "\n".join(lines)
 
 
 def review_candidate(
@@ -143,7 +181,7 @@ def review_candidate(
         try:
             if decision.decision == "dismiss":
                 reason = decision.dismiss_reason.strip() or decision.assessment.strip()
-                ops.dismiss(repo_root, entry.id, reason)
+                ops.dismiss(repo_root, entry.id, reason, underlying_methods=decision.underlying_methods)
                 return ReviewOutcome(entry.id, "dismissed", reason)
             result = ops.submit_score(
                 repo_root,
@@ -156,9 +194,16 @@ def review_candidate(
                 impact_for_product=decision.impact_for_product,
                 references=decision.references,
                 scored_by=scored_by,
+                kind=decision.kind,
+                evidence_level=decision.evidence_level,
+                evidence_basis=decision.evidence_basis,
+                underlying_methods=decision.underlying_methods,
             )
             action = "watching" if result.on_watch_list else "scored"
-            return ReviewOutcome(entry.id, action, f"total {result.weighted_total:.2f}, relevance {decision.relevance}")
+            detail = f"total {result.weighted_total:.2f}, relevance {decision.relevance}, {decision.kind}"
+            if result.caps:
+                detail += "; capped: " + "; ".join(result.caps)
+            return ReviewOutcome(entry.id, action, detail)
         except ops.OpsError as exc:
             tracer.event(OPS_ERROR, error=str(exc), attempt=attempt)
             if attempt == 2:

@@ -76,7 +76,7 @@ class RoleConfig(BaseModel):
 # small scoring call took ~1 s without thinking and ~13 s with it.
 DEFAULT_ROLES: dict[str, dict] = {
     "profiler": {"thinking": True, "max_tokens": 8000, "max_steps": 30},
-    "reviewer": {"thinking": False, "max_tokens": 1500},
+    "reviewer": {"thinking": False, "max_tokens": 2500},
     "planner": {"thinking": True, "max_tokens": 6000},
     "builder": {"thinking": True, "max_tokens": 8000, "max_steps": 40},
     "evaluator": {"thinking": True, "max_tokens": 4000},

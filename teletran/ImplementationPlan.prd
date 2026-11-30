@@ -137,6 +137,22 @@ whose output Teletran can already check mechanically.
   the repo, terminal interview per `brief.interview`, a structured draft through
   ops. `teletran brief approve` and `teletran brief show`. *Demoable:* a new repo
   goes from `init` to an approved brief without an external agent.
+- **13d′ — Evidence before scores** (PRD §9.1–9.2), from the first live run, whose
+  top three were zero-star repos ranked on one-line descriptions.
+  - *Part 1 (done):* `collector/evidence.py` gathers repo and paper evidence
+    without a model; the Reviewer classifies `kind`, `underlying_methods` and
+    `evidence_level`; ops caps impact and feasibility and records each cap; the
+    GitHub source keeps its star floor and widens the window instead; GitHub
+    sources default to `GITHUB_TOKEN`. *Demoable:* re-reviewing that run drops
+    the three repos out of the top five.
+  - *Part 2:* the Investigator, a read-only tool-using agent for candidates that
+    survive review: `fetch_page` (http(s) only, size-capped, no private or
+    loopback addresses, so a crafted link can't reach the local model server),
+    a repo-file reader, and a search by method name. It verifies claims against
+    sources an API search doesn't return (leaderboards, linked code) and turns
+    `underlying_methods` the product doesn't already use into new candidates
+    (`origin: drill-down`, one level, at most 3 each). JavaScript-only pages
+    (Kaggle leaderboards) wait for a headless browser, if the gap proves costly.
 - **13e — Selector, Planner and the new statuses.** The selection policy and the
   `autonomy:` caps; `greenlight` as before; the Planner writing
   `poc-results/<id>/plan.yaml` through `submit_plan`, which refuses a plan with no

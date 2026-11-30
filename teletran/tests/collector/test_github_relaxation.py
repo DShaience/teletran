@@ -1,10 +1,8 @@
-"""GitHub's search tiers: relax the traction floor rather than return nothing.
+"""GitHub's search tiers: widen the time window, never drop the traction floor.
 
-The live trial's zero-candidate run was blamed on the operator bug, but its domain
-tags fail the strict tier too: "created in the last 180 days AND 25+ stars" returns
-0 for a narrow biomedical field, while dropping the star floor returns five on-topic
-repos. A niche product is exactly what Teletran is for, so the default must not
-starve it.
+The floor used to be dropped when the strict tier came back empty. The first live MAS
+run showed the cost: three of the top five were zero-star repos the Reviewer ranked on
+one-line descriptions. A thin week now returns a short list, not a weaker one.
 """
 
 from __future__ import annotations
@@ -68,7 +66,9 @@ def test_a_field_with_traction_never_relaxes(monkeypatch: pytest.MonkeyPatch) ->
     assert source.warnings == []
 
 
-def test_an_empty_strict_search_drops_the_star_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_empty_strict_search_widens_the_window_and_keeps_the_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     queries = _responder(monkeypatch, [{"items": []}, {"items": [_ITEM]}])
     source = GitHubSource()
 
@@ -76,25 +76,8 @@ def test_an_empty_strict_search_drops_the_star_floor(monkeypatch: pytest.MonkeyP
 
     assert len(candidates) == 1
     assert len(queries) == 2
-    assert "stars:>=" in queries[0]
-    assert "stars:>=" not in queries[1]
-    assert "created:>" in queries[1]
-    assert len(source.warnings) == 1
-    assert "traction floor was dropped" in source.warnings[0]
-
-
-def test_nothing_created_recently_falls_back_to_recently_updated(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    queries = _responder(monkeypatch, [{"items": []}, {"items": []}, {"items": [_ITEM]}])
-    source = GitHubSource()
-
-    candidates = source.fetch(_config())
-
-    assert len(candidates) == 1
-    assert len(queries) == 3
-    assert "pushed:>" in queries[2]
-    assert "created:>" not in queries[2]
+    assert all("stars:>=25" in query for query in queries)
+    assert "pushed:>" in queries[1] and "created:>" not in queries[1]
     assert "may be long-standing" in source.warnings[0]
 
 
@@ -106,7 +89,7 @@ def test_every_tier_empty_returns_nothing_and_says_nothing_extra(
     source = GitHubSource()
 
     assert source.fetch(_config()) == []
-    assert len(queries) == 3
+    assert len(queries) == 2
     assert source.warnings == []
 
 
@@ -128,11 +111,3 @@ def test_config_overrides_the_floor_and_the_window(monkeypatch: pytest.MonkeyPat
     GitHubSource().fetch(_config(min_stars=3, recency_days=30))
 
     assert "stars:>=3" in queries[0]
-
-
-def test_tiers_are_ordered_from_strict_to_loose() -> None:
-    tiers = search_tiers(min_stars=25, recency_days=180, cutoff="2026-01-01")
-
-    assert len(tiers) == 3
-    assert tiers[0][1] == ""  # the strict tier needs no explanation
-    assert all(note for _, note in tiers[1:])  # every relaxation explains itself

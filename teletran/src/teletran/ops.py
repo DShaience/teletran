@@ -23,7 +23,14 @@ from .config import DEFAULT_CONFIG_FILENAME, ProductConfig, apply_brief_fields, 
 from .ledger import list_entries, load_entry, save_entry
 from .models import LedgerEntry, POCStatus, ScoreBreakdown, ScoreHistoryEntry, SelfCheck
 from .references import verify_references
-from .rubric import SCORE_MAX, SCORE_MIN, out_of_range, passes_relevance_gate, weighted_total
+from .rubric import (
+    SCORE_MAX,
+    SCORE_MIN,
+    apply_evidence_caps,
+    out_of_range,
+    passes_relevance_gate,
+    weighted_total,
+)
 from .state import record_checkpoint
 from .util import is_valid_entry_id, slugify
 
@@ -74,6 +81,7 @@ class ScoreResult:
     on_watch_list: bool
     relevance: float
     relevance_threshold: float
+    caps: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -229,9 +237,17 @@ def submit_score(
     impact_for_product: str,
     references: list[str],
     scored_by: str = "",
+    kind: Optional[str] = None,
+    evidence_level: Optional[str] = None,
+    evidence_basis: str = "",
+    underlying_methods: Optional[list[str]] = None,
 ) -> ScoreResult:
     """Record a grounded rubric score (PRD §9). Refused without an approved brief,
-    outside 1-5, without grounding fields, or when a cited reference doesn't exist."""
+    outside 1-5, without grounding fields, or when a cited reference doesn't exist.
+
+    With `kind` and `evidence_level` (the Reviewer always sends both), the evidence
+    caps of PRD §9.2 lower what the evidence can't support, and each change is
+    recorded on the score."""
     entry = load_candidate(repo_root, candidate_id)
 
     approved = brief.latest_approved(repo_root)
@@ -278,6 +294,17 @@ def submit_score(
             f"(higher is better on every dimension); out of range: {invalid}"
         )
 
+    caps: list[str] = []
+    accepted_level = evidence_level
+    if kind is not None or evidence_level is not None:
+        try:
+            scores, accepted_level, caps = apply_evidence_caps(
+                scores, kind=kind or "", evidence_level=evidence_level or "", evidence=entry.evidence
+            )
+        except ValueError as exc:
+            raise OpsError(str(exc)) from exc
+        relevance = scores["relevance"]
+
     config = config_for(repo_root)
     weights = config.rubric_weights
     total = weighted_total(scores, weights)
@@ -287,6 +314,10 @@ def submit_score(
         product_fit=product_fit.strip(),
         impact_for_product=impact_for_product.strip(),
         references=cited,
+        kind=kind,
+        evidence_level=accepted_level,
+        evidence_basis=evidence_basis.strip() or None,
+        caps=caps,
     )
     statuses, failures = verify_references(repo_root, cited)
     if failures:
@@ -309,6 +340,8 @@ def submit_score(
         )
     )
     on_watch_list = not passes_relevance_gate(relevance, config.relevance_threshold)
+    if underlying_methods is not None:
+        entry.underlying_methods = _clean_list(underlying_methods)
     entry.status = POCStatus.WATCHING if on_watch_list else POCStatus.SCORED
     save_entry(repo_root, entry)
     return ScoreResult(
@@ -318,11 +351,14 @@ def submit_score(
         on_watch_list=on_watch_list,
         relevance=relevance,
         relevance_threshold=config.relevance_threshold,
+        caps=caps,
     )
 
 
-def dismiss(repo_root: Path, candidate_id: str, reason: str) -> LedgerEntry:
-    """Looked at a pending candidate and judged it not worth scoring (PRD §7)."""
+def dismiss(repo_root: Path, candidate_id: str, reason: str,
+            underlying_methods: Optional[list[str]] = None) -> LedgerEntry:
+    """Looked at a pending candidate and judged it not worth scoring (PRD §7). For a
+    wrapper, `underlying_methods` names what it builds on, for the drill-down."""
     entry = load_candidate(repo_root, candidate_id)
     if entry.status != POCStatus.PENDING:
         raise OpsError(
@@ -332,6 +368,8 @@ def dismiss(repo_root: Path, candidate_id: str, reason: str) -> LedgerEntry:
         raise OpsError("a reason is required when dismissing a candidate")
     entry.status = POCStatus.DISMISSED
     entry.decision_reason = reason.strip()
+    if underlying_methods:
+        entry.underlying_methods = _clean_list(underlying_methods)
     save_entry(repo_root, entry)
     return entry
 
@@ -508,3 +546,12 @@ def report_outcome(
 def run_collector(repo_root: Path) -> CollectionResult:
     """One model-free Collector cycle -- the same scan `teletran collect` runs."""
     return run_collection_cycle(repo_root, config_for(repo_root))
+
+
+def _clean_list(items: list[str]) -> list[str]:
+    seen: list[str] = []
+    for item in items:
+        text = item.strip() if isinstance(item, str) else ""
+        if text and text not in seen:
+            seen.append(text)
+    return seen

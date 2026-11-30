@@ -4,6 +4,7 @@ Scores decide what gets built, with no human in between, so every refusal here i
 rule the Reviewer's output is held to.
 """
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -11,8 +12,8 @@ import pytest
 
 from helpers import GROUNDING, approve_minimal_brief, config, entry, score
 from teletran import brief, ops, references
-from teletran.ledger import load_entry
-from teletran.models import POCStatus
+from teletran.ledger import load_entry, save_entry
+from teletran.models import Evidence, POCStatus, RepoEvidence
 from teletran.references import _probe_url as real_probe_url
 
 
@@ -151,3 +152,55 @@ def test_a_network_failure_is_not_evidence_against_a_citation(monkeypatch) -> No
     monkeypatch.setattr(httpx, "head", unreachable)
 
     assert real_probe_url("https://example.test/x") == references.UNVERIFIED
+
+
+# ------------------------------------------------------------------ evidence caps (PRD §9.2)
+# The first live run's top three were zero-star repos ranked on what they claimed.
+# These caps are what Teletran believes without corroboration.
+
+NOW = datetime.now(timezone.utc)
+RECENT = NOW.isoformat()
+
+
+def _evidence(stars=0, forks=0, cited_by=None, notebook_share=0.0, pushed_at=RECENT, archived=False):
+    return Evidence(gathered_at=NOW, cited_by=cited_by, repo=RepoEvidence(
+        url="https://github.com/a/b", stars=stars, forks=forks, notebook_share=notebook_share,
+        pushed_at=pushed_at, archived=archived))
+
+
+@pytest.mark.parametrize(
+    ("kind", "level", "evidence", "expected", "accepted_level"),
+    [
+        ("method", "none", None, {"impact": 2}, "none"),
+        ("method", "self_reported", None, {"impact": 3}, "self_reported"),
+        ("method", "corroborated", _evidence(stars=3), {"impact": 3}, "self_reported"),
+        ("method", "corroborated", _evidence(stars=150), {"impact": 5}, "corroborated"),
+        ("method", "corroborated", _evidence(cited_by=40), {"impact": 5}, "corroborated"),
+        ("integration", "corroborated", _evidence(stars=150), {"impact": 2}, "corroborated"),
+        ("archive", "self_reported", None, {"impact": 2, "feasibility": 2}, "self_reported"),
+        ("method", "corroborated", _evidence(stars=150, archived=True), {"feasibility": 2}, "corroborated"),
+        ("method", "corroborated", _evidence(stars=150, notebook_share=0.8), {"feasibility": 3}, "corroborated"),
+        ("method", "corroborated", _evidence(stars=150, pushed_at="2023-01-01T00:00:00Z"), {"feasibility": 3}, "corroborated"),
+    ],
+)
+def test_evidence_caps_what_claims_alone_cannot_support(repo, kind, level, evidence, expected, accepted_level) -> None:
+    if evidence is not None:
+        stored = load_entry(repo, "c1")
+        stored.evidence = evidence
+        save_entry(repo, stored)
+
+    result = score(repo, impact=5, feasibility=5, kind=kind, evidence_level=level)
+
+    recorded = load_entry(repo, "c1").score_history[-1].score
+    for name, value in expected.items():
+        assert getattr(recorded, name) == value
+    assert recorded.evidence_level == accepted_level
+    assert bool(recorded.caps) == (expected != {"impact": 5}), "every change is recorded"
+    assert result.weighted_total == recorded.weighted_total
+
+
+def test_an_unknown_kind_or_evidence_level_is_refused(repo: Path) -> None:
+    with pytest.raises(ops.OpsError, match="kind must be one of"):
+        score(repo, kind="vibes", evidence_level="none")
+    with pytest.raises(ops.OpsError, match="evidence_level must be one of"):
+        score(repo, kind="method", evidence_level="trust me")

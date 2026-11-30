@@ -71,7 +71,7 @@ def test_structured_output_sends_the_schema_and_parses_the_reply() -> None:
     assert sent["response_format"]["type"] == "json_schema"
     assert sent["response_format"]["json_schema"]["schema"]["required"] == ["relevance", "reason"]
     assert sent["chat_template_kwargs"] == {"enable_thinking": False}, "reviewer defaults to thinking off"
-    assert sent["max_tokens"] == 1500
+    assert sent["max_tokens"] == LLMConfig().for_role("reviewer").max_tokens
 
 
 def test_role_overrides_reach_the_request() -> None:

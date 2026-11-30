@@ -15,7 +15,7 @@ from teletran.agents.reviewer import candidates_to_review, review_pending
 from teletran.config import DEFAULT_CONFIG_FILENAME, LLMConfig
 from teletran.ledger import load_entry, save_entry
 from teletran.llm import LLMClient
-from teletran.models import LedgerEntry, POCStatus
+from teletran.models import Evidence, LedgerEntry, POCStatus, RepoEvidence
 from teletran.trace import Tracer, read_trace
 
 URL = "https://example.org/paper"
@@ -24,6 +24,8 @@ URL = "https://example.org/paper"
 def review(decision="score", relevance=4, **overrides) -> dict:
     body = {
         "assessment": "A segmentation method for the product's imaging modality.",
+        "kind": "method", "underlying_methods": [],
+        "evidence_level": "self_reported", "evidence_basis": "The authors' own benchmark.",
         "decision": decision,
         "dismiss_reason": "not a method" if decision == "dismiss" else "",
         "relevance": relevance, "impact": 4, "feasibility": 3, "time_to_signal": 3,
@@ -96,6 +98,25 @@ def test_a_dismissal_records_the_reason(repo: Path) -> None:
 
     assert result.outcomes[0].action == "dismissed"
     assert load_entry(repo, "p1").decision_reason == "not a method"
+
+
+def test_a_wrapper_is_judged_on_its_readme_and_leaves_its_methods_for_the_drill_down(repo: Path) -> None:
+    """The first live run ranked a repo whose README said "integration, not authorship"
+    on its one-line description. The gathered evidence now reaches the model, fenced
+    with the rest of the untrusted text, and a dismissed wrapper keeps what it wraps."""
+    now = datetime.now(timezone.utc)
+    add(repo, "p1", evidence=Evidence(gathered_at=now, repo=RepoEvidence(
+        url="https://github.com/a/b", stars=0, files=["cell_tracking_trackastra.py"],
+        readme_excerpt="My contribution is integration, not independent authorship.")))
+    server = Server(review("dismiss", kind="integration", underlying_methods=["Trackastra", "ILP tracking"]))
+
+    review_pending(repo, client_for(server), Tracer.disabled())
+
+    prompt = server.requests[0]["messages"][1]["content"]
+    fenced = prompt.split("<candidate>", 1)[1].split("</candidate>", 1)[0]
+    assert "integration, not independent authorship" in fenced
+    assert "cell_tracking_trackastra.py" in fenced and '"stars": 0' in fenced
+    assert load_entry(repo, "p1").underlying_methods == ["Trackastra", "ILP tracking"]
 
 
 def test_an_ops_refusal_is_shown_to_the_model_once(repo: Path, monkeypatch) -> None:

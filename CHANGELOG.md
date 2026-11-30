@@ -7,6 +7,21 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **Evidence before scores (Phase 13d′, part 1).** The first live run's top three
+  were zero-star repos the owner dismissed on sight: a portfolio piece ("integration,
+  not independent authorship"), a Kaggle archive ("not runnable by third parties"),
+  and a one-day code dump that wraps the tracker the product already uses. The
+  Reviewer had seen one-line descriptions. Now:
+  - `collector/evidence.py` gathers, without a model, each candidate's repo facts
+    (traction, activity, notebook share, top-level files, README, dependencies; for
+    a paper, the code it links to) and whether a paper is peer-reviewed.
+  - The Reviewer classifies `kind`, `underlying_methods` and `evidence_level`, and
+    ops caps impact and feasibility by what the evidence supports (PRD §9.2),
+    recording each cap on the score. Peer review alone is not corroboration.
+  - The GitHub source never drops its star floor; it widens the window instead.
+  - Both GitHub sources default to `GITHUB_TOKEN`. A loaded token used to be
+    ignored unless the config named it, so runs searched at a third of the rate.
+  - `TELETRAN_CONTACT_EMAIL` is gone: nothing read it.
 - **Tests cut from 362 to 271, kept by necessity rather than coverage.** A test now
   earns its place by protecting a rule of ours, a bug that happened, an API quirk we
   encoded, or a security boundary (ImplementationPlan §4). Removed: tests of library

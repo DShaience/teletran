@@ -43,11 +43,6 @@ GITHUB_TOKEN=
 # It matches on meaning rather than keywords, which is what a narrow research
 # domain needs. Free and self-serve at https://openalex.org
 OPENALEX_API_KEY=
-
-# Not a secret, and optional. A contact address puts you in the "polite pool" of
-# OpenAlex, Crossref and NCBI: higher limits, and a warning email before any block.
-# It IS sent to those services in the clear.
-TELETRAN_CONTACT_EMAIL=
 """
 
 

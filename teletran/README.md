@@ -146,15 +146,10 @@ Credentials resolve in three layers, strongest first:
 Teletran only ever prints the *names* it loaded and which layer they came from,
 never the values.
 
-Two details that cost people time:
-
-- A **private** repo's issues need a token with the full `repo` scope.
-  `public_repo` is not enough, and GitHub answers 404 rather than 403 for a repo
-  it can't see — so the failure looks like a missing repo, not a permissions
-  problem.
-- `TELETRAN_CONTACT_EMAIL` isn't a secret. Several scholarly APIs put requests
-  carrying a contact address in a "polite pool": higher limits, and a warning
-  email before any block. The cost is that the address appears in their logs.
+One detail that costs people time: a **private** repo's issues need a token with
+the full `repo` scope. `public_repo` is not enough, and GitHub answers 404 rather
+than 403 for a repo it can't see, so the failure looks like a missing repo, not a
+permissions problem.
 
 ## Run the Collector
 

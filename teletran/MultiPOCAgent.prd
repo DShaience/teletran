@@ -286,6 +286,52 @@ run.
 - Every score is stamped with the weights, the brief version, and `scored_by`,
   which is now the model id and role, not a self-report.
 
+### 9.1 Why evidence: the first live run
+
+The first MAS run on a real product put three repos in its top five that the
+product's owner dismissed on sight: zero stars and forks, no independent benchmark,
+mostly notebooks. One README said "my contribution is integration, not independent
+authorship"; another said "not runnable by third parties". The Reviewer had seen only
+their one-line descriptions, and the GitHub source had dropped its star floor to find
+them. Candidates claim quality; the Reviewer must be shown what backs the claim, and
+Teletran must not believe more than that.
+
+### 9.2 Evidence and caps
+
+- **Evidence is gathered before review, without a model** (`collector/evidence.py`):
+  - for a repo (the candidate's own, or the code a paper links to): stars, forks,
+    open issues, created and last-push dates, archived, licence, the notebook share
+    of its code, its top-level files, the README and the dependency manifest;
+  - for a paper: peer-reviewed (journal record), preprint, or unknown; citations.
+  A failed fetch is recorded as a problem, so "couldn't look" stays distinct from
+  "found nothing". A spent rate limit stops the pass; the rest wait for the next run.
+- **The Reviewer classifies** each candidate's `kind` (`method`, `integration`,
+  `archive`, `dataset`, `other`), its `underlying_methods`, and its
+  `evidence_level`: `none` (no reported results), `self_reported` (the authors' own
+  numbers, peer-reviewed or not), or `corroborated` (adoption or an independent
+  benchmark), with a one-sentence `evidence_basis`.
+- **Ops caps what the evidence can't support**, after the model answers:
+
+  | Condition | Cap |
+  |---|---|
+  | evidence `none` | impact ≤ 2 |
+  | evidence `self_reported` | impact ≤ 3 |
+  | `corroborated` claimed with no checkable adoption (100+ stars, 20+ forks or 20+ citations) | treated as `self_reported` |
+  | kind `integration` | impact ≤ 2 |
+  | kind `archive` | impact ≤ 2, feasibility ≤ 2 |
+  | repo archived | feasibility ≤ 2 |
+  | repo ≥ 50% notebooks, or no push in two years | feasibility ≤ 3 |
+
+  Each change is recorded on the score (`caps`), so the human sees the model's
+  number and why it was lowered. Peer review alone is not corroboration.
+- **Integrations and archives are dismissed** unless the integration itself is what
+  the product would adopt. Their `underlying_methods` stay on the entry: the
+  Investigator (Phase 13d′, part 2) follows them up as candidates of their own, and checks
+  claims against sources an API search doesn't return (leaderboards, linked code).
+- **The GitHub source never drops its star floor.** When nothing new clears it, it
+  widens the window to established repos pushed recently. A repo with no traction
+  that matters usually arrives through its paper.
+
 ## 10. Notification Stance (v1)
 
 **Passive.** `teletran status` prints what happened since the last run: new

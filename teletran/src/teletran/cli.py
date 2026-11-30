@@ -254,6 +254,16 @@ def run(
         for error in collected.errors:
             typer.echo(f"  ! {error}")
 
+    from .agents.reviewer import candidates_to_review
+    from .collector.evidence import gather_for
+
+    tracer.event(TRANSITION, stage="evidence_start")
+    gathered, evidence_warnings = gather_for(repo_root, candidates_to_review(repo_root))
+    tracer.event(TRANSITION, stage="evidence_end", gathered=gathered, warnings=evidence_warnings)
+    typer.echo(f"Evidence: gathered for {gathered} candidate(s)")
+    for warning in evidence_warnings:
+        typer.echo(f"  ! {warning}")
+
     client = LLMClient(config.llm, tracer)
     marks = {"scored": "+", "watching": "~", "dismissed": "-", "failed": "!"}
 
@@ -308,6 +318,9 @@ def status(
             typer.echo(f"  {score['weighted_total']:5.2f}  r{score['relevance']:g} i{score['impact']:g} "
                        f"f{score['feasibility']:g} t{score['time_to_signal']:g}  {row['id']}{stale}")
             typer.echo(f"         {row['title'][:90]}")
+            if score.get("evidence_level"):
+                typer.echo(f"         {score.get('kind')}, evidence {score['evidence_level']}"
+                           + (f"; capped: {'; '.join(score['caps'])}" if score.get("caps") else ""))
     watching = views.watch_list(repo_root)
     if watching:
         typer.echo(f"Watch list: {len(watching)} below the relevance gate")

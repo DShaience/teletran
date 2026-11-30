@@ -94,6 +94,44 @@ class Candidate(BaseModel):
     """Normalised, e.g. {"doi": "10.1109/iccv51070.2023.00371", "arxiv": "2304.02643"}."""
 
 
+class RepoEvidence(BaseModel):
+    """What a code repo shows about itself beyond its one-line description.
+
+    The first live run ranked three zero-star repos in its top five on their
+    descriptions alone; each README said plainly what it was ("integration, not
+    authorship"; "not runnable by third parties"). The Reviewer now sees this.
+    """
+
+    url: str
+    stars: int = 0
+    forks: int = 0
+    open_issues: int = 0
+    created_at: Optional[str] = None
+    pushed_at: Optional[str] = None
+    archived: bool = False
+    license: Optional[str] = None
+    notebook_share: float = 0.0
+    """Share of the repo's code bytes in Jupyter notebooks, 0-1."""
+    files: list[str] = Field(default_factory=list)
+    """Top-level names, which show what a repo wraps (`cell_tracking_trackastra.py`)."""
+    readme_excerpt: str = ""
+    dependencies_excerpt: str = ""
+
+
+class Evidence(BaseModel):
+    """Facts gathered without a model before review (PRD §9.2). Untrusted text from the
+    internet, shown to the Reviewer as data."""
+
+    gathered_at: datetime
+    repo: Optional[RepoEvidence] = None
+    """The candidate's own repo, or the code repo a paper links to."""
+    peer_reviewed: Optional[bool] = None
+    """True for a journal record, False for a preprint, None when the source can't say."""
+    cited_by: Optional[int] = None
+    problems: list[str] = Field(default_factory=list)
+    """What couldn't be gathered, so "no evidence" and "couldn't look" stay distinct."""
+
+
 class ScoreBreakdown(BaseModel):
     """A single scoring pass against the rubric (PRD §9)."""
 
@@ -105,6 +143,13 @@ class ScoreBreakdown(BaseModel):
     product_fit: Optional[str] = None
     impact_for_product: Optional[str] = None
     references: list[str] = Field(default_factory=list)
+    kind: Optional[str] = None
+    """What the candidate is: method, integration, archive, dataset or other."""
+    evidence_level: Optional[str] = None
+    """none, self_reported or corroborated, after Teletran's own check (PRD §9.2)."""
+    evidence_basis: Optional[str] = None
+    caps: list[str] = Field(default_factory=list)
+    """Every score Teletran lowered and why, e.g. "impact 4 -> 3: self-reported results"."""
     rationale: Optional[str] = None
     """Free-text rationale from before scores were grounded in the Product Brief;
     kept so older ledger entries still load."""
@@ -157,6 +202,10 @@ class LedgerEntry(BaseModel):
     venue's opinion of the same paper isn't thrown away."""
     first_seen_at: datetime
     last_seen_at: datetime
+    evidence: Optional[Evidence] = None
+    underlying_methods: list[str] = Field(default_factory=list)
+    """For an integration or archive: the methods it builds on, which are the real
+    candidates (the drill-down follows them)."""
     status: POCStatus = POCStatus.PENDING
     score_history: list[ScoreHistoryEntry] = Field(default_factory=list)
     decision_reason: Optional[str] = None

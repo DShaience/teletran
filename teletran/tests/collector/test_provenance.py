@@ -81,8 +81,8 @@ def test_a_relaxed_search_says_so_in_the_provenance(monkeypatch: pytest.MonkeyPa
         ProductConfig(product_name="Widget", domain_tags=["karyotype analysis"])
     )
 
-    assert "relaxing" in candidates[0].provenance.note
-    assert "stars:>=" not in candidates[0].provenance.query
+    assert "widening" in candidates[0].provenance.note
+    assert "pushed:>" in candidates[0].provenance.query
 
 
 def test_provenance_survives_into_the_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
