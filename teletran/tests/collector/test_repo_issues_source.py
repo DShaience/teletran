@@ -46,6 +46,7 @@ def test_fetch_maps_issues_and_skips_pull_requests(monkeypatch: pytest.MonkeyPat
         return _FakeResponse(payload)
 
     monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
     config = ProductConfig(product_name="Widget", sources={"repo_issues": {"repo": "acme/widget"}})
     candidates = RepoIssuesSource().fetch(config)

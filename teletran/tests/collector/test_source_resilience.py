@@ -108,6 +108,7 @@ def test_repo_issues_explains_a_404_instead_of_repeating_it(
         return _Response([], status_code=404)
 
     monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
     with pytest.raises(RuntimeError) as excinfo:
         RepoIssuesSource().fetch(_config())
@@ -115,7 +116,7 @@ def test_repo_issues_explains_a_404_instead_of_repeating_it(
     message = str(excinfo.value)
     assert "owner/name" in message
     assert "private" in message
-    assert "token_env" in message
+    assert "no GitHub token is loaded" in message
     assert "'repo' scope" in message  # public_repo is not enough, which is the real trap
 
 

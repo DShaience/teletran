@@ -36,6 +36,7 @@ def test_fetch_maps_search_results_to_candidates(monkeypatch: pytest.MonkeyPatch
         return _FakeResponse(payload)
 
     monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
     config = ProductConfig(product_name="Widget", domain_tags=["computer vision"])
     candidates = GitHubSource().fetch(config)
@@ -92,3 +93,20 @@ def test_fetch_omits_auth_header_when_token_env_var_unset(monkeypatch: pytest.Mo
     GitHubSource().fetch(config)
 
     assert "Authorization" not in captured["headers"]
+
+
+def test_fetch_uses_github_token_when_no_token_env_is_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Real bug: a loaded GITHUB_TOKEN was ignored unless the config named it, so runs
+    # searched unauthenticated at a third of the rate.
+    captured = {}
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        captured["headers"] = headers
+        return _FakeResponse({"items": []})
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setenv("GITHUB_TOKEN", "default-token")
+
+    GitHubSource().fetch(ProductConfig(product_name="Widget", domain_tags=["computer vision"]))
+
+    assert captured["headers"]["Authorization"] == "Bearer default-token"

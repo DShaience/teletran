@@ -120,10 +120,13 @@ class GitHubSource:
 
         headers = {"Accept": "application/vnd.github+json"}
         source_config = config.sources.get(self.name)
-        if source_config and source_config.token_env:
-            token = os.environ.get(source_config.token_env)
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
+        # Default to GITHUB_TOKEN, as OpenAlex defaults to OPENALEX_API_KEY: before this,
+        # a loaded token was ignored unless the config named it, and runs went
+        # unauthenticated at a third of the search rate.
+        token_env = (source_config.token_env if source_config else None) or "GITHUB_TOKEN"
+        token = os.environ.get(token_env, "").strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
 
         min_stars = MIN_STARS
         recency_days = RECENCY_WINDOW_DAYS
