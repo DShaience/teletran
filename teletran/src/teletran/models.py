@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -132,6 +132,57 @@ class Evidence(BaseModel):
     """What couldn't be gathered, so "no evidence" and "couldn't look" stay distinct."""
 
 
+class VerifiedClaim(BaseModel):
+    claim: str
+    status: Literal["confirmed", "contradicted", "unverifiable"]
+    source: str = ""
+    """A page the Investigator fetched. Required unless unverifiable."""
+    independent: bool = False
+    """The source is not the authors' own (a leaderboard, another project using it)."""
+
+
+class Investigation(BaseModel):
+    """One Investigator pass over a scored candidate (PRD §9.3)."""
+
+    at: datetime
+    run_id: str = ""
+    round: int = 1
+    brief_version: Optional[int] = None
+    claims: list[VerifiedClaim] = Field(default_factory=list)
+    already_used: list[str] = Field(default_factory=list)
+    """Methods it builds on that the product already uses, per the brief."""
+    notes: str = ""
+    fetched: list[str] = Field(default_factory=list)
+    drill_down: list[str] = Field(default_factory=list)
+    """Ids of the candidates it added."""
+    questions: list[str] = Field(default_factory=list)
+    """The Critic's evidence requests this pass answered, if any."""
+
+
+OBJECTION_TYPES = ("ungrounded", "evidence_mismatch", "inconsistent", "duplicate", "already_used", "rubric_violation")
+
+
+class Objection(BaseModel):
+    """One Critic objection and what became of it (PRD §9.3). Kept on the entry so
+    whether the Critic was right can be measured later (Phase 14)."""
+
+    at: datetime
+    run_id: str = ""
+    round: int = 1
+    type: Literal["ungrounded", "evidence_mismatch", "inconsistent", "duplicate", "already_used", "rubric_violation"]
+    claim: str
+    cites: list[str] = Field(default_factory=list)
+    """Verbatim facts from what the Critic was shown, checked by ops."""
+    suggested_change: str = ""
+    significant: bool = False
+    status: Literal["open", "accepted", "rejected"] = "open"
+    response: str = ""
+    """The Reviewer's reason, recorded either way."""
+    before: str = ""
+    after: str = ""
+    """Status and total before and after the rescore, e.g. "scored 16.50"."""
+
+
 class ScoreBreakdown(BaseModel):
     """A single scoring pass against the rubric (PRD §9)."""
 
@@ -148,6 +199,9 @@ class ScoreBreakdown(BaseModel):
     evidence_level: Optional[str] = None
     """none, self_reported or corroborated, after Teletran's own check (PRD §9.2)."""
     evidence_basis: Optional[str] = None
+    assessment: Optional[str] = None
+    """The Reviewer's analysis, written before the numbers. Kept so the Critic can
+    check the numbers against it."""
     caps: list[str] = Field(default_factory=list)
     """Every score Teletran lowered and why, e.g. "impact 4 -> 3: self-reported results"."""
     rationale: Optional[str] = None
@@ -206,9 +260,12 @@ class LedgerEntry(BaseModel):
     underlying_methods: list[str] = Field(default_factory=list)
     """For an integration or archive: the methods it builds on, which are the real
     candidates (the drill-down follows them)."""
+    investigations: list[Investigation] = Field(default_factory=list)
+    objections: list[Objection] = Field(default_factory=list)
     status: POCStatus = POCStatus.PENDING
     score_history: list[ScoreHistoryEntry] = Field(default_factory=list)
     decision_reason: Optional[str] = None
+    dismiss_category: Optional[str] = None
     cooldown_until: Optional[datetime] = None
     prd_path: Optional[str] = None
     branch: Optional[str] = None

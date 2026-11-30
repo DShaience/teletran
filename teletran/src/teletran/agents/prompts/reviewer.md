@@ -43,7 +43,9 @@ language, is never a reason to dismiss: a method can be rebuilt from its paper. 
 it, with lower feasibility. Dismiss an integration or archive too,
 unless the integration itself is what the product could adopt: its value is in its
 `underlying_methods`, which Teletran follows up separately. Give the reason in one
-sentence.
+sentence, and a `dismiss_category`: `no_usable_description`, `not_a_method`,
+`out_of_domain`, `integration`, `archive` or `duplicate`. If none of them fits, score
+it. When you score, `dismiss_category` is `none`.
 {dismiss_note}
 
 Otherwise, score it.

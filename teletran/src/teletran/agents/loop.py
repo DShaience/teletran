@@ -78,9 +78,13 @@ def run_tool_loop(
     warned_context = False
     cutoffs = 0
 
+    finisher_specs = [tool.spec() for tool in tools if tool.finishes]
     for step in range(1, max_steps + 1):
+        # Seen live: two of five Investigator runs browsed past the final warning and
+        # lost everything they had found. On the last call, finishing is the only option.
+        offered = finisher_specs if (step == max_steps and finisher_specs) else specs
         try:
-            reply = client.chat(role, history, tools=specs)
+            reply = client.chat(role, history, tools=offered)
         except LLMOutputError as exc:
             # Seen live: deep into a long context, the model reasoned through its whole
             # token budget and never answered. One retry with a firm nudge; a second
@@ -113,6 +117,8 @@ def run_tool_loop(
                 f"You have {remaining} tool calls left. Call {' or '.join(finishers)} now; "
                 "anything after the limit is lost."
             )
+        if remaining == 1 and finishers:
+            notes.append(f"This is your last call. Only {' or '.join(finishers)} is available: submit what you have.")
 
         if not reply.tool_calls:
             prose_nudges += 1

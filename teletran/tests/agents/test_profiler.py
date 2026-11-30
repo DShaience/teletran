@@ -20,10 +20,12 @@ class ScriptedModel:
     def __init__(self, *replies: LLMReply):
         self.replies = list(replies)
         self.sent: list[list[dict]] = []
+        self.offered: list[list[str]] = []
         self.config = LLMConfig()
 
     def chat(self, role, messages, *, tools=None, output_schema=None, schema_name="output"):
         self.sent.append([dict(m) for m in messages])
+        self.offered.append([t["function"]["name"] for t in tools or []])
         return self.replies.pop(0)
 
 
@@ -148,6 +150,19 @@ def test_loop_stops_after_repeated_prose(repo: Path) -> None:
 
     assert not result.finished and "stopped calling tools" in result.stop_reason
     assert "Reply by calling a tool" in model.sent[1][-1]["content"]
+
+
+def test_the_last_call_can_only_finish(repo: Path) -> None:
+    """Seen live: two of five Investigator runs browsed past the final warning and
+    lost everything they had found."""
+    echo = Tool("echo", "echo", {"type": "object", "properties": {}}, lambda a: "same")
+    done = Tool("done", "d", {"type": "object", "properties": {}}, lambda a: "kept", finishes=True)
+    model = ScriptedModel(calls(("echo", {})), calls(("echo", {})), calls(("done", {})))
+
+    result = run_tool_loop(model, "profiler", [], [echo, done], max_steps=3, tracer=Tracer.disabled())
+
+    assert model.offered == [["echo", "done"], ["echo", "done"], ["done"]]
+    assert result.finished and result.value == "kept"
 
 
 def test_loop_notes_never_split_a_tool_call_from_its_result(repo: Path) -> None:

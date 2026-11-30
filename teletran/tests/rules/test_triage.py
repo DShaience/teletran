@@ -28,18 +28,22 @@ def test_a_dismissal_records_its_reason_and_leaves_the_queue(repo: Path) -> None
 
 
 @pytest.mark.parametrize(
-    ("status", "candidate_id", "reason", "message"),
+    ("status", "candidate_id", "reason", "category", "message"),
     [
-        (POCStatus.PENDING, "c1", "   ", "reason is required"),
-        (POCStatus.SCORED, "c1", "changed my mind", "only pending"),
-        (POCStatus.PENDING, "../escape", "x", "invalid candidate_id"),
+        (POCStatus.PENDING, "c1", "   ", None, "reason is required"),
+        (POCStatus.SCORED, "c1", "changed my mind", None, "only pending"),
+        (POCStatus.PENDING, "../escape", "x", None, "invalid candidate_id"),
+        # Seen live, three runs running: papers dismissed for having no linked code.
+        # There is no category for that; it lowers feasibility instead.
+        (POCStatus.PENDING, "c1", "no code repository", "no_code", "score the candidate instead"),
+        (POCStatus.PENDING, "c1", "no code repository", "none", "score the candidate instead"),
     ],
 )
-def test_a_refused_dismissal_changes_nothing(repo: Path, status, candidate_id, reason, message) -> None:
+def test_a_refused_dismissal_changes_nothing(repo: Path, status, candidate_id, reason, category, message) -> None:
     entry(repo, "c1", status)
 
     with pytest.raises(ops.OpsError, match=message):
-        ops.dismiss(repo, candidate_id, reason)
+        ops.dismiss(repo, candidate_id, reason, category=category)
 
     assert load_entry(repo, "c1").status == status
 

@@ -145,7 +145,7 @@ whose output Teletran can already check mechanically.
     GitHub source keeps its star floor and widens the window instead; GitHub
     sources default to `GITHUB_TOKEN`. *Demoable:* re-reviewing that run drops
     the three repos out of the top five.
-  - *Part 2: Investigator and Critic* (PRD §9.3).
+  - *Part 2: Investigator and Critic* (PRD §9.3). *(done)*
     - The Investigator: a read-only tool loop over the top `review.critic_top_n`
       with `fetch_page` (http(s) only, size-capped, no private or loopback
       addresses, so a crafted link can't reach the local model server), a
@@ -162,8 +162,11 @@ whose output Teletran can already check mechanically.
     - Roles `investigator` and `critic` in `llm.roles`; a `review:` config section.
     - JavaScript-only pages (Kaggle leaderboards) wait for a headless browser, if
       the gap proves costly.
-    - *Demoable:* on the clone, the Critic flags the two papers still dismissed
-      for having no linked code, and the Reviewer's rescore takes them back in.
+    - *Demoable (met 2026-11-30):* on the clone, the Critic caught Tui's score
+      claiming a learned mitosis detector the Investigator had found to be geometric
+      rules (16.5 → 12.0), flagged all three no-code dismissals, and the rescore put
+      the one with an abstract back in the ranking. Drill-down found CellViT through
+      `cellseg_models`' references.
 - **13e — Selector, Planner and the new statuses.** The selection policy and the
   `autonomy:` caps; `greenlight` as before; the Planner writing
   `poc-results/<id>/plan.yaml` through `submit_plan`, which refuses a plan with no

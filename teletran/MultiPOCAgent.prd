@@ -377,6 +377,14 @@ Reviewer ─▶ Investigator ─▶ Critic ──objections──▶ Reviewer re
   reason. Ops records each objection, its outcome (`accepted`, `rejected`,
   `withdrawn`), and the score change it caused, so Phase 14 can measure whether the
   Critic's corrections were right.
+- **The rubric decides what is consistent, never another decision.** Seen live: a
+  Critic that read the dismissals used three "no code" dismissals as precedent to
+  argue for dismissing scored papers without code, and one was accepted. Dismissals
+  now carry a `dismiss_category` (`no_usable_description`, `not_a_method`,
+  `out_of_domain`, `integration`, `archive`, `duplicate`), refused by ops otherwise;
+  there is deliberately no category for missing code.
+- **A tool loop's last call can only finish.** Seen live: two of five
+  investigations browsed past the final warning and lost everything they had found.
 - **What the Critic doesn't do:** check a POC plan's success test. Whether a check
   could pass by accident is a property of the plan, and belongs with the Evaluator.
 
@@ -422,7 +430,7 @@ llm:
     profiler: { thinking: true,  max_tokens: 8000 }
     reviewer: { thinking: false, max_tokens: 2500 }
     investigator: { thinking: true, max_tokens: 6000, max_steps: 12 }
-    critic:   { thinking: true,  max_tokens: 6000 }
+    critic:   { thinking: true,  max_tokens: 16000 }
     planner:  { thinking: true,  max_tokens: 6000 }
     builder:  { thinking: true,  max_tokens: 8000, max_steps: 40 }
     evaluator:{ thinking: true,  max_tokens: 4000 }

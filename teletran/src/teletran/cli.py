@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Optional
 
 import typer
 
@@ -229,6 +230,9 @@ def run(
     path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
     collect_first: bool = typer.Option(True, "--collect/--no-collect", help="Run the Collector before reviewing."),
     limit: int = typer.Option(0, "--limit", help="Review at most this many candidates (0 = all due)."),
+    critic_rounds: Optional[int] = typer.Option(
+        None, "--critic-rounds",
+        help="Investigator -> Critic rounds over the top of the ranking (default: review.critic_rounds; 0 = skip)."),
 ) -> None:
     """One unattended cycle: collect, then review every pending candidate (and any whose
     score predates the current brief). Building arrives in later phases."""
@@ -281,6 +285,20 @@ def run(
         f"{result.count('watching')} to the watch list, {result.count('dismissed')} dismissed, "
         f"{result.count('failed')} failed" + (f"; {result.remaining} still due" if result.remaining else "")
     )
+
+    from .agents.critic import challenge_ranking
+
+    typer.echo("Challenging the top of the ranking:")
+    challenge = challenge_ranking(repo_root, client, tracer, rounds=critic_rounds,
+                                  on_event=lambda text: typer.echo(f"  {text}"))
+    typer.echo(f"Challenge: {challenge.stopped}; {len(challenge.objections)} objection(s), "
+               f"{len(challenge.rescored)} rescored")
+    drilled = [c for o in challenge.investigated for c in o.drill_down]
+    if drilled:
+        # Drill-down candidates are reviewed now, and investigated next run.
+        gather_for(repo_root, candidates_to_review(repo_root))
+        typer.echo(f"Reviewing {len(drilled)} drill-down candidate(s):")
+        review_pending(repo_root, client, tracer, on_outcome=show)
     commit = ops.commit_ledger(repo_root, f"run {tracer.run_id}")
     if commit.committed_anything:
         typer.echo(f"Ledger: {commit.commit_status}")

@@ -27,6 +27,7 @@ def review(decision="score", relevance=4, **overrides) -> dict:
         "kind": "method", "underlying_methods": [],
         "evidence_level": "self_reported", "evidence_basis": "The authors' own benchmark.",
         "decision": decision,
+        "dismiss_category": "not_a_method" if decision == "dismiss" else "none",
         "dismiss_reason": "not a method" if decision == "dismiss" else "",
         "relevance": relevance, "impact": 4, "feasibility": 3, "time_to_signal": 3,
         "product_fit": "Targets the CPU-only constraint.",

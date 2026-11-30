@@ -7,6 +7,36 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **The Investigator and the Critic (Phase 13d′, part 2; PRD §9.3).** After
+  review, the top of the ranking is challenged before anything can be selected.
+  - The Investigator, a read-only tool loop, checks each top candidate's claims
+    with `fetch_page`, `repo_file` and `search`. A confirmed claim must cite a page
+    it fetched, and one confirmed on an independent source counts as corroboration.
+    It turns the methods a wrapper builds on into drill-down candidates: one level
+    deep, at most three each, and only from URLs a tool returned.
+  - `fetch_page` refuses non-http(s) URLs and any hop, redirects included, to a
+    private, loopback or link-local address, so a link in a README can't reach the
+    local model server or a cloud metadata endpoint.
+  - The Critic sees the top candidates and the dismissals together and returns
+    typed objections. Each must quote facts it was shown; ops drops one that
+    doesn't. `review.critic_rounds` (default 1, or `teletran run --critic-rounds`)
+    bounds the Critic ⇄ Investigator loop, which ends early when a round has no
+    significant objection or asks for no evidence.
+  - Only the Reviewer scores: it reopens each candidate objected to, answers every
+    objection, and decides again. Each objection keeps its outcome and the
+    standing before and after.
+  - Four live runs on the T4C clone shaped it. The Critic's best catch: Tui's score
+    claimed a learned mitosis detector, but the Investigator had read its code and
+    found geometric rules (16.5 → 12.0). Fixed along the way:
+    - `fetch_page` failed on every gzip page.
+    - A repo's own README was marked an independent source.
+    - Drill-down added a paper's own repo as a method it "builds on".
+    - The Critic ran out of tokens while reasoning (budget 6000 → 16000).
+    - Two investigations browsed past their step limit and lost their findings; a
+      tool loop's last call can now only finish.
+    - Read dismissals, the Critic used "no code" dismissals as precedent to argue
+      for more of them. Dismissals now need a `dismiss_category`, and none is "no
+      code"; the rescore put the wrongly dismissed paper back.
 - **Evidence before scores (Phase 13d′, part 1).** The first live run's top three
   were zero-star repos the owner dismissed on sight: a portfolio piece ("integration,
   not independent authorship"), a Kaggle archive ("not runnable by third parties"),

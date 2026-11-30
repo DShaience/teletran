@@ -47,11 +47,16 @@ NOTEBOOK_HEAVY_SHARE = 0.5
 STALE_AFTER_DAYS = 730
 
 
-def adoption_signals(evidence) -> list[str]:
-    """The checkable reasons to call a candidate's results corroborated."""
-    if evidence is None:
-        return []
+def adoption_signals(evidence, investigations=()) -> list[str]:
+    """The checkable reasons to call a candidate's results corroborated: adoption, or
+    a claim the Investigator confirmed on a page not by the authors (PRD §9.3)."""
     signals = []
+    for investigation in investigations:
+        for claim in investigation.claims:
+            if claim.status == "confirmed" and claim.independent and claim.source:
+                signals.append(f"confirmed independently at {claim.source}")
+    if evidence is None:
+        return signals
     repo = evidence.repo
     if repo is not None:
         if repo.stars >= ADOPTION_MIN_STARS:
@@ -64,7 +69,7 @@ def adoption_signals(evidence) -> list[str]:
 
 
 def apply_evidence_caps(scores: dict[str, float], *, kind: str, evidence_level: str, evidence,
-                        now=None) -> tuple[dict[str, float], str, list[str]]:
+                        investigations=(), now=None) -> tuple[dict[str, float], str, list[str]]:
     """Returns the capped scores, the evidence level Teletran accepts, and one line
     per change. Raises ValueError for an unknown kind or level."""
     if kind not in KINDS:
@@ -81,11 +86,11 @@ def apply_evidence_caps(scores: dict[str, float], *, kind: str, evidence_level: 
             capped[name] = limit
 
     level = evidence_level
-    if level == "corroborated" and not adoption_signals(evidence):
+    if level == "corroborated" and not adoption_signals(evidence, investigations):
         level = "self_reported"
         notes.append("evidence corroborated -> self_reported: no adoption Teletran can check "
                      f"({ADOPTION_MIN_STARS}+ stars, {ADOPTION_MIN_FORKS}+ forks or "
-                     f"{ADOPTION_MIN_CITATIONS}+ citations)")
+                     f"{ADOPTION_MIN_CITATIONS}+ citations, or an independent confirmation)")
     if level in IMPACT_CAP_BY_EVIDENCE:
         cap("impact", IMPACT_CAP_BY_EVIDENCE[level],
             "no reported results" if level == "none" else "results are self-reported")

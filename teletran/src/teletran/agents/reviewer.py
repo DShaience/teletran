@@ -43,6 +43,9 @@ class ReviewDecision(BaseModel):
     evidence_level: Literal["none", "self_reported", "corroborated"]
     evidence_basis: str
     decision: Literal["score", "dismiss"]
+    dismiss_category: Literal["none", "no_usable_description", "not_a_method", "out_of_domain",
+                              "integration", "archive", "duplicate"]
+    """There is no "no code" category, on purpose: missing code lowers feasibility."""
     dismiss_reason: str
     relevance: int = _score()
     impact: int = _score()
@@ -58,6 +61,19 @@ class RescoreDecision(ReviewDecision):
     pending), so the schema doesn't offer it."""
 
     decision: Literal["score"]
+
+
+class ObjectionResponse(BaseModel):
+    number: int
+    accept: bool
+    reason: str
+
+
+class ObjectionReview(ReviewDecision):
+    """A review the Critic objected to (PRD §9.3). The Reviewer answers each objection,
+    accepting or rejecting it with a reason, and then decides again."""
+
+    objection_responses: list[ObjectionResponse]
 
 
 @dataclass
@@ -121,6 +137,7 @@ def candidate_message(approved: brief_module.ProductBrief, entry: LedgerEntry) -
         + summary
         + "\n\n"
         + evidence_section(entry)
+        + ("\n\n" + investigation_section(entry) if entry.investigations else "")
         + "\n</candidate>\n"
     )
 
@@ -156,6 +173,34 @@ def evidence_section(entry: LedgerEntry) -> str:
     return "\n".join(lines)
 
 
+def investigation_section(entry: LedgerEntry) -> str:
+    """What the Investigator verified, if it has looked (PRD §9.3)."""
+    if not entry.investigations:
+        return ""
+    lines = ["What the Investigator checked:"]
+    for investigation in entry.investigations[-2:]:
+        for claim in investigation.claims:
+            who = "independent source" if claim.independent else "authors' own source"
+            lines.append(f"- {claim.status}: {claim.claim}" + (f" ({who}: {claim.source})" if claim.source else ""))
+        if investigation.already_used:
+            lines.append("- builds on what the product already uses: " + ", ".join(investigation.already_used))
+        if investigation.notes:
+            lines.append(f"- notes: {investigation.notes}")
+    return "\n".join(lines)
+
+
+def objections_section(objections: list) -> str:
+    lines = ["# The Critic's objections to the previous review",
+             "Answer each one in objection_responses (accept it, or reject it with a reason), then decide again.",
+             f"The previous decision: {objections[0][1].before}."]
+    for number, (_, objection) in enumerate(objections, 1):
+        lines.append(f"{number}. [{objection.type}] {objection.claim}")
+        lines.append(f"   Facts cited: {'; '.join(objection.cites)}")
+        if objection.suggested_change:
+            lines.append(f"   Suggested: {objection.suggested_change}")
+    return "\n".join(lines)
+
+
 def review_candidate(
     repo_root: Path,
     client: LLMClient,
@@ -166,12 +211,26 @@ def review_candidate(
     tracer = tracer.bind(role=ROLE, candidate_id=entry.id)
     client = client.with_tracer(tracer)
     rescore = entry.status != POCStatus.PENDING
-    model = RescoreDecision if rescore else ReviewDecision
+    # Open objections ride along whenever the entry is reviewed, so a review that
+    # failed after a reopen picks them up again on the next run.
+    objections = ops.open_objections(entry)
+    model = ObjectionReview if objections else (RescoreDecision if rescore else ReviewDecision)
     scored_by = f"{client.config.for_role(ROLE).model}/{ROLE}"
+    message = candidate_message(approved, entry)
+    if objections:
+        message += "\n" + objections_section(objections) + "\n"
     messages = [
         {"role": "system", "content": system_prompt(repo_root, rescore)},
-        {"role": "user", "content": candidate_message(approved, entry)},
+        {"role": "user", "content": message},
     ]
+
+    def answered(decision) -> None:
+        if not objections:
+            return
+        by_number = {r.number: (r.accept, r.reason) for r in decision.objection_responses}
+        ops.resolve_objections(repo_root, entry.id, {
+            index: by_number[number] for number, (index, _) in enumerate(objections, 1) if number in by_number
+        })
 
     for attempt in (1, 2):
         try:
@@ -181,7 +240,9 @@ def review_candidate(
         try:
             if decision.decision == "dismiss":
                 reason = decision.dismiss_reason.strip() or decision.assessment.strip()
-                ops.dismiss(repo_root, entry.id, reason, underlying_methods=decision.underlying_methods)
+                ops.dismiss(repo_root, entry.id, reason, underlying_methods=decision.underlying_methods,
+                            category=decision.dismiss_category)
+                answered(decision)
                 return ReviewOutcome(entry.id, "dismissed", reason)
             result = ops.submit_score(
                 repo_root,
@@ -198,7 +259,9 @@ def review_candidate(
                 evidence_level=decision.evidence_level,
                 evidence_basis=decision.evidence_basis,
                 underlying_methods=decision.underlying_methods,
+                assessment=decision.assessment,
             )
+            answered(decision)
             action = "watching" if result.on_watch_list else "scored"
             detail = f"total {result.weighted_total:.2f}, relevance {decision.relevance}, {decision.kind}"
             if result.caps:

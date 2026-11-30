@@ -55,7 +55,7 @@ class BriefConfig(BaseModel):
     where the repo leaves gaps, always, or never (PRD §8.1)."""
 
 
-AGENT_ROLES = ("profiler", "reviewer", "planner", "builder", "evaluator")
+AGENT_ROLES = ("profiler", "reviewer", "investigator", "critic", "planner", "builder", "evaluator")
 
 
 class RoleConfig(BaseModel):
@@ -77,6 +77,9 @@ class RoleConfig(BaseModel):
 DEFAULT_ROLES: dict[str, dict] = {
     "profiler": {"thinking": True, "max_tokens": 8000, "max_steps": 30},
     "reviewer": {"thinking": False, "max_tokens": 2500},
+    "investigator": {"thinking": True, "max_tokens": 6000, "max_steps": 12},
+    # Measured: 6000 ran out mid-reasoning over a ~9k-token ranking.
+    "critic": {"thinking": True, "max_tokens": 16000},
     "planner": {"thinking": True, "max_tokens": 6000},
     "builder": {"thinking": True, "max_tokens": 8000, "max_steps": 40},
     "evaluator": {"thinking": True, "max_tokens": 4000},
@@ -127,6 +130,17 @@ class LLMConfig(BaseModel):
         )
 
 
+class ReviewConfig(BaseModel):
+    """The Investigator and Critic stage after scoring (PRD §9.3)."""
+
+    critic_rounds: int = Field(1, ge=0, le=5)
+    """Critic <-> Investigator rounds. A round with no significant objection and no
+    evidence request ends the loop early. 0 turns the stage off."""
+    critic_top_n: int = Field(5, ge=1, le=20)
+    """How much of the ranking is investigated and challenged."""
+    drill_down_per_candidate: int = Field(3, ge=0, le=5)
+
+
 class ProductConfig(BaseModel):
     """The structured half of product config; context_docs carries the narrative half (PRD §12.1)."""
 
@@ -154,6 +168,7 @@ class ProductConfig(BaseModel):
     candidate goes to the watch list (PRD §9). A weighted sum alone lets high
     feasibility carry an irrelevant candidate up the table."""
     brief: BriefConfig = Field(default_factory=BriefConfig)
+    review: ReviewConfig = Field(default_factory=ReviewConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
 
 
