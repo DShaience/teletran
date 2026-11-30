@@ -1,6 +1,6 @@
 """The scoring scale and weighted-total math (PRD §9).
 
-The scale lives here rather than being implied by whatever a driving agent picks,
+The scale lives here rather than being implied by whatever a model picks,
 because the ranked table sorts on the weighted total: two sessions using different
 scales would produce entries that silently can't be compared to each other.
 """

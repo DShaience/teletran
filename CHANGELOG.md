@@ -7,6 +7,12 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **MCP retired (Phase 13h).** `mcp_server/`, `teletran serve`, the `mcp`
+  dependency and its one adapter test are gone, along with the views and the
+  helper only its resources used. Every rule was already tested through ops. The
+  package README is rewritten around `teletran run`: the cycle, what stays with a
+  person, reading the results, and the sandbox.
+
 - **The Evaluator and reports (Phase 13g; PRD §6, §12.4, §14.4).** A built POC now
   reaches an outcome. `teletran run` and `teletran build` build, evaluate, and build
   again what the Evaluator sends back.

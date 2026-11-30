@@ -1,7 +1,7 @@
 """The operations layer (PRD §16): every validated write to the ledger.
 
-Every caller goes through these functions: an agent node, the Selector, a CLI
-command, and (until Phase 13h) the MCP tools. Each one enforces its rules, returns
+Every caller goes through these functions: an agent node, the Selector, or a CLI
+command. Each one enforces its rules, returns
 a typed result on success, and raises OpsError on refusal. An OpsError's message is
 written to be shown verbatim to whoever made the call, a model included, so it says
 what was wrong and what would be accepted.
@@ -164,10 +164,6 @@ def load_candidate(repo_root: Path, candidate_id: str) -> LedgerEntry:
     return entry
 
 
-def uncommitted_count(repo_root: Path) -> int:
-    return len(git_ops.uncommitted_teletran_paths(repo_root))
-
-
 # --------------------------------------------------------------------------- brief
 
 
@@ -276,9 +272,8 @@ def submit_score(
     if approved is None:
         raise OpsError(
             "there is no approved Product Brief yet, and every score must be "
-            "grounded in one (PRD §8.1). Draft it with submit_product_brief, starting "
-            "from poc-mas://repo-profile, and have the human approve it with "
-            "approve_product_brief."
+            "grounded in one (PRD §8.1). Draft it with `teletran brief draft`, and "
+            "approve it with `teletran brief approve` once it's right."
         )
 
     if entry.status not in SCOREABLE_STATUSES:

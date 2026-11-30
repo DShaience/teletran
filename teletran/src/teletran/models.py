@@ -60,7 +60,7 @@ class Provenance(BaseModel):
     collection time.
 
     The live trial's highest-severity finding: nothing separated what the Collector
-    actually found from what the driving agent inferred, so a human at the Gate could
+    actually found from what the scoring agent inferred, so a human at the Gate could
     not tell careful analysis from plausible-sounding numbers. This is the first half
     of the answer. The second is that a score's references are verified.
     """
@@ -220,9 +220,8 @@ class ScoreHistoryEntry(BaseModel):
     """The approved brief this score was grounded in. None for scores that predate the
     Product Brief, which count as stale (PRD §8.1)."""
     scored_by: Optional[str] = None
-    """Self-reported by the driving agent, and unverifiable -- Teletran has no way to
-    know who called the tool. Stored anyway: "all eight scores, one session, forty
-    seconds" tells a human something real."""
+    """<model>/<role>, e.g. "teletran-gemma26/reviewer". Scores from revision 1 hold
+    whatever the driving agent of the time reported about itself."""
     reference_check: dict[str, str] = Field(default_factory=dict)
     """Per reference: "ok" (it resolves or the file exists) or "unverified" (the check
     itself couldn't run, e.g. no network). A reference that was positively *absent*

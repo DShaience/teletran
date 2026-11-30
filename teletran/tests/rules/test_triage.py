@@ -6,7 +6,7 @@ import pytest
 
 from helpers import approve_minimal_brief, config, entry, score
 from teletran import ops, views
-from teletran.ledger import load_entry
+from teletran.ledger import list_entries, load_entry
 from teletran.models import POCStatus
 
 
@@ -24,7 +24,7 @@ def test_a_dismissal_records_its_reason_and_leaves_the_queue(repo: Path) -> None
     ops.dismiss(repo, "c1", "  interview checklist, not a tool  ")
 
     assert load_entry(repo, "c1").decision_reason == "interview checklist, not a tool"
-    assert [row["id"] for row in views.pending(repo)] == ["c2"]
+    assert [e.id for e in list_entries(repo) if e.status == POCStatus.PENDING] == ["c2"]
 
 
 @pytest.mark.parametrize(

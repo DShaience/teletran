@@ -1,4 +1,5 @@
-"""Teletran CLI entrypoints: init / serve / collect (PRD §17)."""
+"""The Teletran CLI (PRD §20): `teletran run` is the cycle; the rest set it up, steer
+it, and show what it did."""
 
 from __future__ import annotations
 
@@ -58,20 +59,6 @@ def init(
         collector_log.touch()
 
     typer.echo(f"Teletran scaffolded at {repo_root}")
-
-
-@app.command()
-def serve(
-    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
-) -> None:
-    """Run the Teletran MCP server over stdio for a driving agent to connect to."""
-    from .mcp_server.server import serve as run_server
-
-    repo_root = path.resolve()
-    # Silently: stdout is the MCP transport, so anything printed here corrupts the
-    # protocol stream.
-    load_credentials(repo_root)
-    run_server(repo_root)
 
 
 @app.command()
@@ -236,7 +223,8 @@ def run(
 ) -> None:
     """One unattended cycle: collect, review every pending candidate (and any whose score
     predates the current brief), challenge the top of the ranking, select within the
-    autonomy caps, and plan what was selected. Building arrives in Phase 13f."""
+    autonomy caps, plan what was selected, then build and evaluate every POC that can
+    move. This is what a scheduler calls."""
     from . import ops
     from .agents.reviewer import review_pending
     from .llm import LLMClient

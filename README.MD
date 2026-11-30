@@ -48,13 +48,14 @@ or judged the way it was.
 
 ## Status
 
-**Mid-migration.** Phases 0–12 built Teletran as an MCP server driven by an
-external agent: the Collector and its seven sources, cross-source dedup, the
-ledger, provenance and citation checks, the Product Brief and its scoring gate,
-and worktree isolation. All of that is working software, and the model-free core
-carries over. Phase 13, on the `MAS-refactor` branch, replaces the MCP layer with
-the in-process agents described above. Until it lands, the package README
-documents the MCP version that exists today.
+**Revision 2, the multi-agent system, is complete through Phase 13** on the
+`MAS-refactor` branch. Phases 0–12 built Teletran as an MCP server driven by an
+external agent; its model-free core (the Collector and its seven sources,
+cross-source dedup, the ledger, provenance and citation checks, the Product Brief
+and its gate, worktree isolation) carried over, and the MCP layer is gone. Every
+role now runs in-process on a local model, and the first POCs have been planned,
+built in the sandbox and evaluated end to end. The package README
+([`teletran/README.md`](teletran/README.md)) covers installing and running it.
 
 Not yet published to PyPI. The design lives in two documents in
 [`teletran/`](teletran/):

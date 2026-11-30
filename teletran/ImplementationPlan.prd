@@ -233,7 +233,7 @@ whose output Teletran can already check mechanically.
   (Teletran now removes `.deps` and `.data` itself); a model retyping a block with
   the wrong indentation failed `replace_in_file` repeatedly (it is now shown the
   file's exact text).
-- **13h — Retire MCP.** Delete `mcp_server/`, `teletran serve`, the `mcp`
+- **13h — Retire MCP.** *(built; demo running)* Delete `mcp_server/`, `teletran serve`, the `mcp`
   dependency and their tests, after porting any test that covers a rule (rather
   than the transport) to call ops directly. Rewrite the README around
   `teletran run`. *Demoable:* a clean install with no MCP anywhere runs a full
@@ -269,7 +269,7 @@ two cases that run the same lines can still pin different behaviour, and a line 
 merely moves data needs no test of its own.
 
 **Shape.** One table-driven test per rule, listing all its cases in one place, called
-through the layer that owns the rule (ops for ledger rules, not the CLI or MCP).
+through the layer that owns the rule (ops for ledger rules, not the CLI).
 
 ```
 tests/core/       credentials, inputs Teletran refuses, the repo profile

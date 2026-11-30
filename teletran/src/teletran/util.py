@@ -6,8 +6,8 @@ import re
 
 # Entry ids become filesystem path components (ledger files, poc-results/<id>/,
 # worktree directories), and they arrive from two untrusted directions: external
-# API responses the Collector parses, and candidate_id arguments the driving
-# agent passes to MCP tools. Constrain them to a conservative allowlist so a
+# API responses the Collector parses, and candidate_id arguments a model passes to
+# its tools. Constrain them to a conservative allowlist so a
 # crafted id can't traverse out of the repo.
 ENTRY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 

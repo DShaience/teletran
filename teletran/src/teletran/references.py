@@ -1,7 +1,7 @@
 """Checking that a score's references point at something that exists.
 
 The live trial's accountability finding: everything that looks like reasoning in the
-ranked table is text the driving agent generated seconds earlier, with nothing
+ranked table is text the scoring agent generated seconds earlier, with nothing
 validating it. An agent's reasoning can't be verified by any amount of schema -- but
 its *citations* can, without a model, and a fabricated citation is precisely the
 failure mode in question. So a reference that is positively absent fails the score.
