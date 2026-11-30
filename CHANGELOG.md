@@ -11,7 +11,10 @@ first.
   dependency and its one adapter test are gone, along with the views and the
   helper only its resources used. Every rule was already tested through ops. The
   package README is rewritten around `teletran run`: the cycle, what stays with a
-  person, reading the results, and the sandbox.
+  person, reading the results, and the sandbox. Demo met: a clean install
+  ran a full cycle, collect through evaluate. It surfaced one bug: a symlink
+  the Builder made in the sandbox failed the POC's commit on a Windows host.
+  Symlinks are now left out of POC commits and reported.
 
 - **The Evaluator and reports (Phase 13g; PRD §6, §12.4, §14.4).** A built POC now
   reaches an outcome. `teletran run` and `teletran build` build, evaluate, and build

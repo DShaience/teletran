@@ -249,19 +249,36 @@ def check_worktree_link(repo_root: Path, worktree: Path) -> None:
         raise ValueError(f"{link} points outside {admin}; refusing to run git there")
 
 
+def _is_link(path: Path) -> bool:
+    """A symlink, or on Windows any reparse point. A link the Builder makes in the
+    sandbox (`ln -s` into /deps) is a WSL reparse point on a Windows host: Python
+    doesn't call it a link, and git can't open it to index it. Seen live: staging one
+    failed the whole commit. It would point nowhere outside the sandbox anyway."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0)
+                                              & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
 def commit_poc_step(repo_root: Path, worktree: Path, message: str) -> tuple[str, list[str]]:
     """Commits the Builder's changes in a POC worktree, on its own branch only
     (PRD §13): the branch history is the build log. Installed packages and downloads
-    stay out, as does any file over 5 MB (results, weights), which is reported instead.
+    stay out, as does any file over 5 MB (results, weights) and any symlink, which
+    are reported instead.
     Hooks never run: a hook config the Builder wrote would run on the host, outside
     the sandbox. Returns (commit sha or "", files left out)."""
     check_worktree_link(repo_root, worktree)
     branch = current_branch(worktree)
     if not branch.startswith("poc/"):
         raise ValueError(f"refusing to commit in {worktree}: it is on {branch!r}, not a POC branch")
-    _run_git(worktree, ["add", "-A", "--", ".", *POC_EXCLUDES])
+    changed = _run_git(worktree, ["ls-files", "--others", "--modified", "--exclude-standard", "-z",
+                                  "--", ".", *POC_EXCLUDES]).stdout.split("\0")
+    links = sorted({rel for rel in filter(None, changed) if _is_link(worktree / rel)})
+    _run_git(worktree, ["add", "-A", "--", ".", *POC_EXCLUDES, *(f":(exclude,literal){rel}" for rel in links)])
     staged = _run_git(worktree, ["diff", "--cached", "--name-only", "-z"]).stdout.split("\0")
-    left_out = []
+    left_out = list(links)
     for rel in filter(None, staged):
         path = worktree / rel
         if path.is_file() and path.stat().st_size > MAX_COMMITTED_FILE_BYTES:

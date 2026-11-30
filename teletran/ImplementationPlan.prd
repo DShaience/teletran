@@ -233,11 +233,20 @@ whose output Teletran can already check mechanically.
   (Teletran now removes `.deps` and `.data` itself); a model retyping a block with
   the wrong indentation failed `replace_in_file` repeatedly (it is now shown the
   file's exact text).
-- **13h — Retire MCP.** *(built; demo running)* Delete `mcp_server/`, `teletran serve`, the `mcp`
+- **13h — Retire MCP.** *(done; demo met)* Delete `mcp_server/`, `teletran serve`, the `mcp`
   dependency and their tests, after porting any test that covers a rule (rather
   than the transport) to call ops directly. Rewrite the README around
   `teletran run`. *Demoable:* a clean install with no MCP anywhere runs a full
   cycle.
+  *Live (2026-11-30):* from a fresh virtualenv with no `mcp` package, one
+  `teletran run` on the test clone collected, re-scored the 23 candidates made
+  stale by brief v2, challenged the top five (3 objections, 3 rescored), greenlit
+  and planned one POC (EmbedSeg), and built and evaluated it for three rounds. The
+  Evaluator's retry feedback was specific both times. Round 3 surfaced a bug: the
+  Builder ran `ln -s` into /deps inside the sandbox, the links became WSL reparse
+  points on the Windows host, and git couldn't index them, so the commit failed
+  and the POC went to needs-attention. Links are now left out of POC commits and
+  reported, like oversized files.
 
 ### Phase 14 — Evaluating the agents (deferred until traces show a need)
 

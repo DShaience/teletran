@@ -1,6 +1,8 @@
 """The build graph (PRD §13-15): where a build stops, it resumes; what it asks a
 person for, it waits for; what it writes lands on the POC's branch and nowhere else."""
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -149,6 +151,26 @@ def test_git_refuses_a_worktree_whose_link_was_rewritten(repo) -> None:
 
     with pytest.raises(ValueError, match="points outside"):
         git_ops.commit_poc_step(repo, worktree, "step")
+
+
+def test_a_symlink_the_builder_made_is_left_out_of_the_commit(repo) -> None:
+    """Seen live: the Builder linked a package from /deps into the worktree, and
+    staging the link (a WSL reparse point on Windows) failed the whole commit."""
+    worktree = Path(load_entry(repo, "c1").isolation_path)
+    (worktree / "pkg").mkdir()
+    (worktree / "pkg" / "run.py").write_text("print('hi')\n", encoding="utf-8")
+    try:
+        os.symlink("/deps/venv/lib/python3.12/site-packages/utils", worktree / "pkg" / "utils",
+                   target_is_directory=True)
+    except OSError:
+        pytest.skip("this machine can't create symlinks")
+
+    sha, left_out = git_ops.commit_poc_step(repo, worktree, "step")
+
+    assert sha and left_out == ["pkg/utils"]
+    committed = subprocess.run(["git", "show", "--name-only", "--format=", "HEAD"], cwd=worktree,
+                               capture_output=True, text=True, check=True).stdout.split()
+    assert committed == ["pkg/run.py"]
 
 
 def test_a_download_asked_for_by_hand_is_downloaded_once_approved(repo) -> None:
