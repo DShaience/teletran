@@ -103,6 +103,12 @@ def create_workspace_copy(repo_root: Path, poc_id: str) -> Path:
 def isolate_poc(repo_root: Path, poc_id: str, slug: str, base_branch: str) -> tuple[str, str, Path]:
     """Returns (isolation_mode, branch_or_none, path). isolation_mode is "branch" or
     "workspace" depending on whether repo_root is a git repo."""
+    # The worktrees live inside the host repo. A .gitignore of its own keeps them out
+    # of the host's `git status` without editing the host's .gitignore.
+    own = repo_root / ".teletran"
+    own.mkdir(exist_ok=True)
+    if not (own / ".gitignore").exists():
+        (own / ".gitignore").write_text("# Teletran's POC worktrees and workspaces\n*\n", encoding="utf-8")
     if is_git_repo(repo_root):
         branch_name, path = create_poc_branch(repo_root, poc_id, slug, base_branch)
         return "branch", branch_name, path

@@ -22,6 +22,15 @@ def weighted_total(scores: dict[str, float], weights: dict[str, float]) -> float
     return sum(value * weights.get(name, 1.0) for name, value in scores.items())
 
 
+CRITERIA = ("relevance", "impact", "feasibility", "time_to_signal")
+
+
+def weighted_average(total: float, weights: dict[str, float]) -> float:
+    """A weighted total back on the 1-5 scale, which is what autonomy.build_threshold
+    is written in: 3.5 means the same thing whatever the weights are."""
+    return total / sum(weights.get(name, 1.0) for name in CRITERIA)
+
+
 def passes_relevance_gate(relevance: float, threshold: float) -> bool:
     return relevance >= threshold
 

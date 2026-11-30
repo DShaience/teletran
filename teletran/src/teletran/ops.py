@@ -13,11 +13,14 @@ whether those arguments are admissible.
 from __future__ import annotations
 
 import re
+import shlex
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
+
+import yaml
 
 from . import brief, git_ops
 from .collector.run import CollectionResult, run_collection_cycle
@@ -28,6 +31,8 @@ from .models import (
     Investigation,
     LedgerEntry,
     Objection,
+    PlanCheck,
+    POCPlan,
     POCStatus,
     Provenance,
     ScoreBreakdown,
@@ -42,6 +47,7 @@ from .rubric import (
     apply_evidence_caps,
     out_of_range,
     passes_relevance_gate,
+    weighted_average,
     weighted_total,
 )
 from .state import record_checkpoint
@@ -63,7 +69,15 @@ SCOREABLE_STATUSES = {
     POCStatus.WATCHING,
 }
 
-LIVE_POC_STATUSES = (POCStatus.GREENLIT, POCStatus.IN_PROGRESS, POCStatus.NEEDS_ATTENTION)
+# Every POC holding a worktree. All of them count against autonomy.max_active_pocs:
+# a needs-attention POC included, so failures nobody reads stop new builds.
+LIVE_POC_STATUSES = (
+    POCStatus.GREENLIT,
+    POCStatus.PLANNED,
+    POCStatus.IN_PROGRESS,
+    POCStatus.AWAITING_APPROVAL,
+    POCStatus.NEEDS_ATTENTION,
+)
 
 
 class OpsError(Exception):
@@ -400,19 +414,73 @@ def dismiss(repo_root: Path, candidate_id: str, reason: str,
     return entry
 
 
-def reject(repo_root: Path, candidate_id: str, reason: str) -> LedgerEntry:
-    """A human veto. The Selector never picks a rejected candidate (PRD §8)."""
+def _not_for_this(entry: LedgerEntry, action: str) -> Optional[str]:
+    """Why a live or finished POC can't be greenlit or rejected, or None."""
+    if entry.status in LIVE_POC_STATUSES:
+        return (f"{entry.id} is already {entry.status.value}. To stop it, "
+                f"`teletran abandon {entry.id}`; it can't be {action} while live.")
+    if entry.status in TERMINAL_OUTCOME_STATUSES:
+        return f"{entry.id} already ended as {entry.status.value}; a finished POC isn't {action} again."
+    return None
+
+
+def reject(repo_root: Path, candidate_id: str, reason: str, *, cooldown_days: Optional[int] = None,
+           now: Optional[datetime] = None) -> LedgerEntry:
+    """A human veto. The Selector never picks a rejected candidate (PRD §8). With a
+    cooldown it means "not now": once it passes, the candidate returns to the ranking."""
     entry = load_candidate(repo_root, candidate_id)
+    refusal = _not_for_this(entry, "rejected")
+    if refusal:
+        raise OpsError(refusal)
+    if not reason.strip():
+        raise OpsError("a reason is required -- it is what a later reader has to go on.")
+    if cooldown_days is not None and cooldown_days < 1:
+        raise OpsError("a cooldown is a number of days, at least 1; leave it out to reject for good.")
     entry.status = POCStatus.REJECTED
-    entry.decision_reason = reason
+    entry.decision_reason = reason.strip()
+    entry.cooldown_until = ((now or datetime.now(timezone.utc)) + timedelta(days=cooldown_days)
+                            if cooldown_days else None)
     save_entry(repo_root, entry)
     return entry
 
 
-def greenlight(repo_root: Path, candidate_id: str, notes: str = "") -> GreenlightResult:
+def release_cooldowns(repo_root: Path, now: Optional[datetime] = None) -> list[str]:
+    """Rejections whose cooldown has passed go back where their score puts them."""
+    now = now or datetime.now(timezone.utc)
+    threshold = config_for(repo_root).relevance_threshold
+    released = []
+    for entry in list_entries(repo_root):
+        if entry.status != POCStatus.REJECTED or entry.cooldown_until is None or entry.cooldown_until > now:
+            continue
+        if entry.score_history:
+            relevance = entry.score_history[-1].score.relevance
+            entry.status = POCStatus.SCORED if passes_relevance_gate(relevance, threshold) else POCStatus.WATCHING
+        else:
+            entry.status = POCStatus.PENDING
+        entry.decision_reason = f"cooldown ended {now.date().isoformat()}; it was rejected: {entry.decision_reason}"
+        entry.cooldown_until = None
+        save_entry(repo_root, entry)
+        released.append(entry.id)
+    return released
+
+
+def greenlight(repo_root: Path, candidate_id: str, notes: str = "", *, by: str = "human") -> GreenlightResult:
     """Choose a candidate for building: isolates it in its own worktree and branch (or
-    a workspace copy without git), never touching the main working tree."""
+    a workspace copy without git), never touching the main working tree.
+
+    The Selector greenlights only `scored` candidates. A person may also overrule the
+    relevance gate (`watching`) or their own veto (`rejected`)."""
     entry = load_candidate(repo_root, candidate_id)
+    refusal = _not_for_this(entry, "greenlit")
+    if refusal:
+        raise OpsError(refusal)
+    allowed = (POCStatus.SCORED,) if by == "selector" else (POCStatus.SCORED, POCStatus.WATCHING, POCStatus.REJECTED)
+    if entry.status == POCStatus.PENDING:
+        raise OpsError(f"{candidate_id} hasn't been reviewed yet; `teletran run` scores it first.")
+    if entry.status == POCStatus.DISMISSED:
+        raise OpsError(f"{candidate_id} was dismissed ({entry.decision_reason}). Only a scored candidate is built.")
+    if entry.status not in allowed:
+        raise OpsError(f"{candidate_id} is {entry.status.value}; the Selector builds only scored candidates.")
     config = config_for(repo_root)
     try:
         mode, branch_name, path = git_ops.isolate_poc(
@@ -426,6 +494,8 @@ def greenlight(repo_root: Path, candidate_id: str, notes: str = "") -> Greenligh
     entry.isolation_path = str(path)
     entry.branch = branch_name or None
     entry.greenlit_at = datetime.now(timezone.utc)
+    entry.selected_by = by
+    entry.cooldown_until = None
     if notes:
         entry.decision_reason = notes
     save_entry(repo_root, entry)
@@ -784,5 +854,246 @@ def resolve_objections(repo_root: Path, candidate_id: str, responses: dict[int, 
         objection.status = "accepted" if accepted else "rejected"
         objection.response = reason.strip()
         objection.after = after
+    save_entry(repo_root, entry)
+    return entry
+
+
+# ------------------------------------------------------------------ the Selector (PRD §8)
+
+
+@dataclass
+class Selection:
+    chosen: list[GreenlightResult] = field(default_factory=list)
+    stopped: str = ""
+    """Why selection chose what it did, in a line a person reads."""
+    active: int = 0
+    slots: int = 0
+    eligible: list[str] = field(default_factory=list)
+    passed_over: list[tuple[str, str]] = field(default_factory=list)
+    """The best candidates that weren't eligible, with why, so a near miss is visible."""
+    released: list[str] = field(default_factory=list)
+
+
+def select_for_build(repo_root: Path, now: Optional[datetime] = None) -> Selection:
+    """Deterministic selection: no model decides what gets built. A candidate is
+    eligible when it is `scored`, its score is not stale, it is not in cooldown, and
+    its weighted average reaches autonomy.build_threshold. Eligible candidates are
+    taken in ranked order, as far as the caps allow."""
+    now = now or datetime.now(timezone.utc)
+    config = config_for(repo_root)
+    autonomy = config.autonomy
+    result = Selection()
+    if not autonomy.enabled:
+        result.stopped = "paused (autonomy.enabled is false; `teletran resume` turns it back on)"
+        return result
+    result.released = release_cooldowns(repo_root, now)
+
+    entries = list_entries(repo_root)
+    result.active = sum(1 for e in entries if e.status in LIVE_POC_STATUSES)
+    result.slots = max(0, min(autonomy.max_builds_per_cycle, autonomy.max_active_pocs - result.active))
+    approved = brief.latest_approved(repo_root)
+    current = approved.brief_version if approved else None
+    ranked = sorted((e for e in entries if e.status == POCStatus.SCORED and e.score_history),
+                    key=lambda e: e.score_history[-1].score.weighted_total, reverse=True)
+    averages = {}
+    for entry in ranked:
+        average = weighted_average(entry.score_history[-1].score.weighted_total, config.rubric_weights)
+        averages[entry.id] = average
+        if brief.is_stale(entry, current):
+            why = "its score predates the current brief"
+        elif entry.cooldown_until is not None and entry.cooldown_until > now:
+            why = f"in cooldown until {entry.cooldown_until.date().isoformat()}"
+        elif average < autonomy.build_threshold:
+            why = f"average {average:.2f} is below the build threshold {autonomy.build_threshold:g}"
+        else:
+            result.eligible.append(entry.id)
+            continue
+        if len(result.passed_over) < 3:
+            result.passed_over.append((entry.id, why))
+
+    if result.slots == 0:
+        result.stopped = (f"no free slot: {result.active} active POC(s), autonomy.max_active_pocs is "
+                          f"{autonomy.max_active_pocs}" if autonomy.max_builds_per_cycle
+                          else "autonomy.max_builds_per_cycle is 0")
+        return result
+    if not result.eligible:
+        result.stopped = "nothing eligible"
+        return result
+    for rank, entry_id in enumerate(result.eligible[:result.slots], 1):
+        try:
+            chosen = greenlight(repo_root, entry_id, by="selector", notes=(
+                f"selected: average {averages[entry_id]:.2f} >= threshold {autonomy.build_threshold:g}, "
+                f"eligible #{rank}"))
+        except OpsError as exc:
+            # An isolation failure is the machine's problem, not the next candidate's turn.
+            result.stopped = f"could not greenlight {entry_id}: {exc}"
+            return result
+        result.chosen.append(chosen)
+    result.stopped = f"selected {len(result.chosen)} of {len(result.eligible)} eligible"
+    return result
+
+
+# ------------------------------------------------------------------ plans (PRD §12.3)
+
+# Programs that succeed whatever happened: a check made only of these measures nothing.
+CANNOT_FAIL = {"true", ":", "echo", "printf", "exit", "cd", "sleep"}
+MAX_STEPS = 15
+MAX_CHECKS = 8
+DEPENDENCY = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9._,-]+\])?"
+    r"(?:\s*(?:==|>=|<=|~=|!=|>|<)\s*[A-Za-z0-9.*+!_-]+(?:\s*,\s*(?:==|>=|<=|~=|!=|>|<)\s*[A-Za-z0-9.*+!_-]+)*)?$"
+)
+
+
+def check_problem(command: str) -> Optional[str]:
+    """Why a success check's exit code wouldn't mean what it says, or None.
+
+    The check is the one thing the Evaluator trusts mechanically, so the exit code
+    must be the command's own: nothing may mask a failure (`||`, a later `;`, a
+    pipeline into `tee`, `&`), and it must run something that can fail."""
+    text = (command or "").strip()
+    if not text:
+        return "is empty"
+    if "\n" in text or "\r" in text:
+        return "spans several lines; write one command line, joining commands with &&"
+    try:
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError as exc:
+        return f"doesn't parse as a shell command ({exc})"
+    parts: list[list[str]] = [[]]
+    for index, token in enumerate(tokens):
+        if token == "||":
+            return "uses ||, which turns a failure into a pass"
+        if token in (";", ";;", "&"):
+            if index == len(tokens) - 1 and token != "&":
+                continue  # a trailing ; changes nothing
+            if token == "&":
+                return "runs in the background with &, so it exits 0 before anything is checked"
+            return "has commands after ;, and only the last one's exit code would count; join them with &&"
+        if token in ("|", "|&"):
+            return ("pipes into another command, whose exit code would replace this one's; "
+                    "to check what it prints, set expect_output instead")
+        if token == "&&":
+            parts.append([])
+        elif token not in ("(", ")"):
+            parts[-1].append(token)
+    programs = []
+    for part in parts:
+        words = [w for w in part if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w)]  # skip FOO=bar
+        if not words:
+            return "has an empty command between &&"
+        programs.append(words[0])
+    if all(program in CANNOT_FAIL for program in programs):
+        return f"can't fail: {' && '.join(programs)} always succeeds"
+    return None
+
+
+def plan_problems(raw: dict, budget_limit: int) -> list[str]:
+    """Every reason a plan would be refused, so the Planner fixes them in one pass."""
+    problems = []
+    for name in ("hypothesis", "approach"):
+        if not str(raw.get(name) or "").strip():
+            problems.append(f"{name} is empty")
+    steps = [str(s).strip() for s in raw.get("steps") or [] if str(s).strip()]
+    if not steps:
+        problems.append("steps is empty")
+    elif len(steps) > MAX_STEPS:
+        problems.append(f"{len(steps)} steps; at most {MAX_STEPS}. A POC this big needs a smaller first question.")
+    checks = raw.get("success_criteria") or []
+    if not checks:
+        problems.append("there is no success criterion: a POC needs at least one runnable check")
+    elif len(checks) > MAX_CHECKS:
+        problems.append(f"{len(checks)} success criteria; at most {MAX_CHECKS}")
+    for number, item in enumerate(checks, 1):
+        item = item if isinstance(item, dict) else {}
+        if not str(item.get("description") or "").strip():
+            problems.append(f"success criterion {number} has no description")
+        why = check_problem(str(item.get("check") or ""))
+        if why:
+            problems.append(f"success criterion {number}'s check {item.get('check')!r} {why}")
+        expect = item.get("expect_output")
+        if expect:
+            try:
+                re.compile(str(expect))
+            except re.error as exc:
+                problems.append(f"success criterion {number}'s expect_output isn't a valid regex ({exc})")
+    for dependency in raw.get("dependencies") or []:
+        if not DEPENDENCY.match(str(dependency).strip()):
+            problems.append(f"dependency {dependency!r} isn't a PyPI name (optionally with a version); "
+                            "URLs and paths can't be checked before install")
+    try:
+        budget = int(raw.get("budget_minutes"))
+    except (TypeError, ValueError):
+        budget = 0
+    if not 1 <= budget <= budget_limit:
+        problems.append(f"budget_minutes must be between 1 and builder_budget_minutes ({budget_limit})")
+    return problems
+
+
+@dataclass
+class PlanResult:
+    entry: LedgerEntry
+    plan: POCPlan
+    path: Path
+
+
+def plan_file(repo_root: Path, candidate_id: str, version: int) -> Path:
+    name = "plan.yaml" if version == 1 else f"plan.v{version}.yaml"
+    return repo_root / "poc-results" / candidate_id / name
+
+
+def submit_plan(repo_root: Path, candidate_id: str, raw: dict, *, run_id: str = "",
+                revision_reason: Optional[str] = None) -> PlanResult:
+    """Store the Planner's plan and move the POC to `planned`. A plan file is never
+    overwritten: a revision before the build starts is plan.v<n>.yaml with its
+    reason, and once the build starts the plan is fixed (PRD §12.3)."""
+    entry = load_candidate(repo_root, candidate_id)
+    if entry.status == POCStatus.PLANNED:
+        if not (revision_reason or "").strip():
+            raise OpsError(f"{candidate_id} already has a plan; a revision needs a reason.")
+    elif entry.status != POCStatus.GREENLIT:
+        raise OpsError(f"{candidate_id} is {entry.status.value}; only a greenlit POC is planned, "
+                       "and a plan is fixed once the build starts.")
+    config = config_for(repo_root)
+    problems = plan_problems(raw, config.builder_budget_minutes)
+    if problems:
+        raise OpsError("the plan was refused:\n- " + "\n- ".join(problems))
+    version = 1
+    while plan_file(repo_root, candidate_id, version).exists():
+        version += 1
+    approved = brief.latest_approved(repo_root)
+    plan = POCPlan(
+        id=candidate_id, version=version, at=datetime.now(timezone.utc), run_id=run_id,
+        brief_version=approved.brief_version if approved else None,
+        hypothesis=str(raw["hypothesis"]).strip(), approach=str(raw["approach"]).strip(),
+        steps=[str(s).strip() for s in raw["steps"] if str(s).strip()],
+        success_criteria=[PlanCheck(description=str(c["description"]).strip(), check=str(c["check"]).strip(),
+                                    expect_output=(str(c["expect_output"]) if c.get("expect_output") else None))
+                          for c in raw["success_criteria"]],
+        kill_criteria=_clean_list(raw.get("kill_criteria") or []),
+        dependencies=_clean_list(raw.get("dependencies") or []),
+        budget_minutes=int(raw["budget_minutes"]),
+        revision_reason=(revision_reason or "").strip() or None,
+    )
+    path = plan_file(repo_root, candidate_id, version)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(plan.model_dump(mode="json"), sort_keys=False, allow_unicode=True),
+                    encoding="utf-8")
+    entry.status = POCStatus.PLANNED
+    entry.plan_path = path.relative_to(repo_root).as_posix()
+    save_entry(repo_root, entry)
+    return PlanResult(entry=entry, plan=plan, path=path)
+
+
+def mark_needs_attention(repo_root: Path, candidate_id: str, reason: str) -> LedgerEntry:
+    """A hard failure nobody can classify: halts that POC, surfaced by status, never
+    retried in a loop (PRD §15)."""
+    entry = load_candidate(repo_root, candidate_id)
+    if entry.status not in LIVE_POC_STATUSES:
+        raise OpsError(f"{candidate_id} is {entry.status.value}, not a live POC")
+    entry.status = POCStatus.NEEDS_ATTENTION
+    entry.decision_reason = reason.strip() or "unspecified failure"
     save_entry(repo_root, entry)
     return entry

@@ -80,7 +80,7 @@ DEFAULT_ROLES: dict[str, dict] = {
     "investigator": {"thinking": True, "max_tokens": 6000, "max_steps": 12},
     # Measured: 6000 ran out mid-reasoning over a ~9k-token ranking.
     "critic": {"thinking": True, "max_tokens": 16000},
-    "planner": {"thinking": True, "max_tokens": 6000},
+    "planner": {"thinking": True, "max_tokens": 6000, "max_steps": 10},
     "builder": {"thinking": True, "max_tokens": 8000, "max_steps": 40},
     "evaluator": {"thinking": True, "max_tokens": 4000},
 }
@@ -141,6 +141,23 @@ class ReviewConfig(BaseModel):
     drill_down_per_candidate: int = Field(3, ge=0, le=5)
 
 
+class AutonomyConfig(BaseModel):
+    """What Teletran may build without asking (PRD §8). Selection is code, not a model
+    decision; these caps are what stops a generous Reviewer becoming a build queue."""
+
+    enabled: bool = True
+    """The kill switch: false makes `teletran run` stop after review. `teletran pause`
+    sets it."""
+    build_threshold: float = Field(3.5, ge=SCORE_MIN, le=SCORE_MAX)
+    """Minimum weighted *average* on the 1-5 scale (weighted_total / sum of weights),
+    so it means the same thing whatever the weights are."""
+    max_builds_per_cycle: int = Field(1, ge=0)
+    max_active_pocs: int = Field(2, ge=0)
+    """Counts every live POC: greenlit, planned, in progress, awaiting approval, and
+    needs-attention, so failures that nobody looks at stop new builds."""
+    max_eval_rounds: int = Field(2, ge=0)
+
+
 class ProductConfig(BaseModel):
     """The structured half of product config; context_docs carries the narrative half (PRD §12.1)."""
 
@@ -169,6 +186,7 @@ class ProductConfig(BaseModel):
     feasibility carry an irrelevant candidate up the table."""
     brief: BriefConfig = Field(default_factory=BriefConfig)
     review: ReviewConfig = Field(default_factory=ReviewConfig)
+    autonomy: AutonomyConfig = Field(default_factory=AutonomyConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
 
 
@@ -208,3 +226,22 @@ def apply_brief_fields(path: Path, values: dict[str, list[str]]) -> dict[str, di
     with path.open("w", encoding="utf-8", newline=newline) as handle:
         round_trip.dump(data, handle)
     return diff
+
+
+def set_autonomy_enabled(path: Path, enabled: bool) -> bool:
+    """`teletran pause` / `resume`: flips autonomy.enabled in poc-mas.yaml in place,
+    leaving comments and every other field as the person wrote them. Returns the
+    previous value."""
+    from ruamel.yaml import YAML
+
+    original = path.read_bytes().decode("utf-8")
+    round_trip = YAML()
+    data = round_trip.load(original) or {}
+    if data.get("autonomy") is None:
+        data["autonomy"] = {}
+    before = bool(data["autonomy"].get("enabled", True))
+    data["autonomy"]["enabled"] = enabled
+    newline = "\r\n" if "\r\n" in original else "\n"
+    with path.open("w", encoding="utf-8", newline=newline) as handle:
+        round_trip.dump(data, handle)
+    return before

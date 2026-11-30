@@ -11,7 +11,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 
 
 class SchemaVersionError(Exception):
@@ -26,7 +26,7 @@ def ensure_schema_version_supported(version: int, source: str) -> None:
             f"{version}, this install understands up to {CURRENT_SCHEMA_VERSION}). "
             "Upgrade Teletran before reading it."
         )
-    # Versions 2, 3 and 4 only added optional fields and new statuses, so older files
+    # Versions 2 to 5 only added optional fields and new statuses, so older files
     # load unchanged: a version-2 entry simply has no provenance, which the ranked table
     # reports as unknown rather than inventing, and a version-3 entry has no identifiers
     # until `teletran reindex` derives them. The refusal above is what makes the bump
@@ -45,7 +45,9 @@ class POCStatus(str, Enum):
     WATCHING = "watching"
     REJECTED = "rejected"
     GREENLIT = "greenlit"
+    PLANNED = "planned"
     IN_PROGRESS = "in-progress"
+    AWAITING_APPROVAL = "awaiting-approval"
     NEEDS_ATTENTION = "needs-attention"
     COMPLETED_PASS = "completed-pass"
     COMPLETED_FAIL = "completed-fail"
@@ -267,7 +269,11 @@ class LedgerEntry(BaseModel):
     decision_reason: Optional[str] = None
     dismiss_category: Optional[str] = None
     cooldown_until: Optional[datetime] = None
-    prd_path: Optional[str] = None
+    plan_path: Optional[str] = None
+    """poc-results/<id>/plan.yaml (or plan.v<n>.yaml for a revision), relative to the
+    repo root. Replaces revision 1's prd_path, which was specified and never set."""
+    selected_by: Optional[str] = None
+    """"selector" or "human": whether code or a person chose to build it."""
     branch: Optional[str] = None
     isolation_mode: Optional[str] = None  # "branch" or "workspace" -- PRD §13.2
     isolation_path: Optional[str] = None
@@ -302,24 +308,29 @@ class RunState(BaseModel):
     checkpoints: list[Checkpoint] = Field(default_factory=list)
 
 
-class POCRecord(BaseModel):
-    """The per-POC PRD (PRD §12.3)."""
+class PlanCheck(BaseModel):
+    description: str
+    check: str
+    """A command run in the sandbox from the worktree root; its exit code is the result."""
+    expect_output: Optional[str] = None
+    """Optionally, a regex the command's output must also match."""
+
+
+class POCPlan(BaseModel):
+    """The Planner's plan (PRD §12.3): written before the Builder starts, so the
+    Evaluator judges against criteria fixed in advance rather than its own impression."""
 
     schema_version: int = CURRENT_SCHEMA_VERSION
     id: str
-    title: str
-    source: str
-    hypothesis: str = ""
-    relevance_rationale: str = ""
-    references: list[str] = Field(default_factory=list)
-    score: Optional[ScoreBreakdown] = None
-    minimum_steps: str = ""
-    success_criteria: str = ""
-    kill_criteria: str = ""
-    estimated_effort: str = ""
-    branch: Optional[str] = None
-    status: POCStatus = POCStatus.PENDING
-    outcome_summary: Optional[str] = None
-    recommendation: Optional[str] = None
-    created_at: datetime
-    updated_at: datetime
+    version: int = 1
+    at: datetime
+    run_id: str = ""
+    brief_version: Optional[int] = None
+    hypothesis: str
+    approach: str
+    steps: list[str]
+    success_criteria: list[PlanCheck]
+    kill_criteria: list[str] = Field(default_factory=list)
+    dependencies: list[str] = Field(default_factory=list)
+    budget_minutes: int
+    revision_reason: Optional[str] = None

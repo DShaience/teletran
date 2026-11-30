@@ -7,6 +7,28 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **Selector, Planner and the new statuses (Phase 13e; PRD §8, §12.3).** After the
+  challenge, `teletran run` selects and plans.
+  - The Selector is code: `scored`, not stale, not in cooldown, and a weighted
+    *average* at or above `autonomy.build_threshold` (3.5 on the 1-5 scale), taken
+    in ranked order within `max_builds_per_cycle` (1) and `max_active_pocs` (2).
+    Every POC holding a worktree takes a slot, `needs-attention` included.
+  - The Planner, a read-only tool loop over the POC's worktree, stores
+    `poc-results/<id>/plan.yaml` through `submit_plan`. Ops refuses a check whose
+    exit code can't mean what it says (`||`, `;`, pipes, `&`, commands that can't
+    fail) and a dependency that isn't a PyPI name, listing every problem at once.
+    Plans are never overwritten; a revision is `plan.v<n>.yaml` with its reason.
+  - Statuses `planned` and `awaiting-approval`; `plan_path` replaces `prd_path`;
+    schema 4 → 5, and every save writes the current version. `POCRecord`, never
+    written, is gone.
+  - `teletran greenlight`, `reject --reason [--days N]`, `abandon`, `pause`,
+    `resume`; `status` shows autonomy, slots and live POCs. Greenlighting a live
+    POC is now refused. `.teletran/` ignores itself, so worktrees don't show in the
+    host repo's `git status`.
+  - Live on the T4C clone: cellseg_models (average 4.00) selected and planned in
+    10 tool calls. The plan's check is runnable but weak: a cell-count comparison
+    with the current pipeline rather than accuracy against masks.
+
 - **The Investigator and the Critic (Phase 13d′, part 2; PRD §9.3).** After
   review, the top of the ranking is challenged before anything can be selected.
   - The Investigator, a read-only tool loop, checks each top candidate's claims

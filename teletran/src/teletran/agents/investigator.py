@@ -37,7 +37,7 @@ class InvestigatorResult:
     drill_down_skipped: list[str] = field(default_factory=list)
 
 
-def _score_lines(entry: LedgerEntry) -> str:
+def score_lines(entry: LedgerEntry) -> str:
     if not entry.score_history:
         return f"Status: {entry.status.value}" + (f"; reason: {entry.decision_reason}" if entry.decision_reason else "")
     score = entry.score_history[-1].score
@@ -130,7 +130,7 @@ def investigate(
         finishes=True,
     )]
 
-    opening = candidate_message(approved, entry) + "\n" + _score_lines(entry)
+    opening = candidate_message(approved, entry) + "\n" + score_lines(entry)
     if questions:
         opening += ("\n\n# The Critic asks you to check\n"
                     + "\n".join(f"- {q}" for q in questions)

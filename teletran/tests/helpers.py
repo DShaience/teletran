@@ -7,10 +7,12 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
+
 from teletran import ops
 from teletran.brief import ProposedConfig, approve, save_draft
 from teletran.config import DEFAULT_CONFIG_FILENAME
-from teletran.ledger import save_entry
+from teletran.ledger import entry_path
 from teletran.models import LedgerEntry, POCStatus
 
 GROUNDING = {
@@ -67,7 +69,10 @@ def entry(root: Path | None = None, entry_id: str = "c1", status: POCStatus = PO
         **fields,
     )
     if root is not None:
-        save_entry(root, made)
+        # Written as given, not through save_entry, so a test can make an older-version file.
+        path = entry_path(root, made.id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yaml.safe_dump(made.model_dump(mode="json"), sort_keys=False), encoding="utf-8")
     return made
 
 

@@ -30,6 +30,10 @@ def load_entry(repo_root: Path, entry_id: str) -> LedgerEntry | None:
 def save_entry(repo_root: Path, entry: LedgerEntry) -> None:
     path = entry_path(repo_root, entry.id)
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Whatever version it was read as, it is written with this install's fields and
+    # statuses, so it must say so: an older install would otherwise load a `planned`
+    # entry, drop what it doesn't know and write it back (PRD §12.2).
+    entry.schema_version = CURRENT_SCHEMA_VERSION
     path.write_text(
         yaml.safe_dump(entry.model_dump(mode="json"), sort_keys=False),
         encoding="utf-8",

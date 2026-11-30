@@ -28,6 +28,7 @@ def test_greenlight_isolates_the_poc_without_touching_the_main_tree(repo: Path) 
     assert (result.mode, result.entry.branch) == ("branch", "poc/c1-my-great-idea")
     assert (result.path / "README.md").exists()
     assert git(repo, "branch", "--show-current").strip() == "main"
+    assert ".teletran" not in git(repo, "status", "--porcelain")  # the worktree inside it doesn't show
 
 
 def test_without_git_a_poc_gets_a_copy_without_bookkeeping(tmp_path: Path) -> None:
@@ -92,9 +93,11 @@ def test_a_refused_abandon_changes_nothing(repo: Path, greenlit, reason, message
 
 
 def test_greenlighting_again_reattaches_the_same_branch(repo: Path) -> None:
-    """create_poc_branch used to hard-fail once the branch existed."""
+    """create_poc_branch used to hard-fail once the branch existed. Greenlighting a
+    live POC is refused outright; after an abandon, the same branch comes back."""
     first = ops.greenlight(repo, "c1")
-    ops.greenlight(repo, "c1")  # twice in a row
+    with pytest.raises(ops.OpsError, match="already greenlit"):
+        ops.greenlight(repo, "c1")
     ops.abandon_poc(repo, "c1", "too early")
     reopened = load_entry(repo, "c1")
     reopened.status = POCStatus.SCORED

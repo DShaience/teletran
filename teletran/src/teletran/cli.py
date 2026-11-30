@@ -234,8 +234,9 @@ def run(
         None, "--critic-rounds",
         help="Investigator -> Critic rounds over the top of the ranking (default: review.critic_rounds; 0 = skip)."),
 ) -> None:
-    """One unattended cycle: collect, then review every pending candidate (and any whose
-    score predates the current brief). Building arrives in later phases."""
+    """One unattended cycle: collect, review every pending candidate (and any whose score
+    predates the current brief), challenge the top of the ranking, select within the
+    autonomy caps, and plan what was selected. Building arrives in Phase 13f."""
     from . import ops
     from .agents.reviewer import review_pending
     from .llm import LLMClient
@@ -299,6 +300,29 @@ def run(
         gather_for(repo_root, candidates_to_review(repo_root))
         typer.echo(f"Reviewing {len(drilled)} drill-down candidate(s):")
         review_pending(repo_root, client, tracer, on_outcome=show)
+
+    from .agents.planner import plan_greenlit
+
+    selection = ops.select_for_build(repo_root)
+    tracer.event(TRANSITION, stage="select", stopped=selection.stopped, active=selection.active,
+                 slots=selection.slots, eligible=selection.eligible,
+                 chosen=[c.entry.id for c in selection.chosen], passed_over=selection.passed_over,
+                 released=selection.released)
+    typer.echo(f"Selection: {selection.stopped}")
+    for released in selection.released:
+        typer.echo(f"  cooldown ended: {released}")
+    for chosen in selection.chosen:
+        typer.echo(f"  > greenlit {chosen.entry.id}: {chosen.entry.decision_reason}")
+    if not selection.chosen:
+        for entry_id, why in selection.passed_over:
+            typer.echo(f"  - {entry_id}: {why}")
+    if config.autonomy.enabled:
+        def planned(outcome) -> None:
+            typer.echo(f"  {'+' if outcome.planned else '!'} {outcome.candidate_id}: {outcome.detail}")
+
+        outcomes = plan_greenlit(repo_root, client, tracer, on_outcome=planned)
+        if outcomes:
+            typer.echo(f"Planned {sum(o.planned for o in outcomes)} of {len(outcomes)} greenlit POC(s)")
     commit = ops.commit_ledger(repo_root, f"run {tracer.run_id}")
     if commit.committed_anything:
         typer.echo(f"Ledger: {commit.commit_status}")
@@ -342,9 +366,97 @@ def status(
     watching = views.watch_list(repo_root)
     if watching:
         typer.echo(f"Watch list: {len(watching)} below the relevance gate")
+    from .ops import LIVE_POC_STATUSES
+
+    config = load_config(repo_root / DEFAULT_CONFIG_FILENAME)
+    live = [e for e in list_entries(repo_root) if e.status in LIVE_POC_STATUSES]
+    typer.echo("")
+    typer.echo(f"Autonomy: {'on' if config.autonomy.enabled else 'PAUSED'}; build threshold "
+               f"{config.autonomy.build_threshold:g}; {len(live)} of {config.autonomy.max_active_pocs} POC slot(s) used")
+    for entry in live:
+        typer.echo(f"  {entry.status.value:17} {entry.id}" + (f"  {entry.plan_path}" if entry.plan_path else ""))
+        if entry.status.value == "needs-attention" and entry.decision_reason:
+            typer.echo(f"                    {entry.decision_reason[:110]}")
     runs = list_runs(repo_root)
     if runs:
         typer.echo(f"Last run: {runs[-1].stem}  (teletran trace --path {path} last)")
+
+
+def _ops_call(action):
+    """Runs one ops call for a control command, printing a refusal instead of a traceback."""
+    from . import ops
+
+    try:
+        return action(ops)
+    except ops.OpsError as exc:
+        typer.echo(f"Refused: {exc}")
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def greenlight(
+    candidate_id: str = typer.Argument(..., help="The candidate to build."),
+    notes: str = typer.Option("", "--notes", help="Why, for the ledger."),
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+) -> None:
+    """Build this candidate whatever the Selector would choose (PRD §8). The next
+    `teletran run` plans it."""
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    result = _ops_call(lambda ops: ops.greenlight(repo_root, candidate_id, notes, by="human"))
+    typer.echo(f"Greenlit {candidate_id}: {result.mode} at {result.path}")
+
+
+@app.command()
+def reject(
+    candidate_id: str = typer.Argument(..., help="The candidate to veto."),
+    reason: str = typer.Option(..., "--reason", help="Why, for the ledger."),
+    days: Optional[int] = typer.Option(None, "--days", help="Only for this many days ('not now'); omit for good."),
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+) -> None:
+    """Veto a candidate: the Selector never picks it, or not until --days pass."""
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    entry = _ops_call(lambda ops: ops.reject(repo_root, candidate_id, reason, cooldown_days=days))
+    typer.echo(f"Rejected {candidate_id}" + (f" until {entry.cooldown_until.date()}" if entry.cooldown_until else ""))
+
+
+@app.command()
+def abandon(
+    candidate_id: str = typer.Argument(..., help="The live POC to stop."),
+    reason: str = typer.Option(..., "--reason", help="Why, for the ledger."),
+    discard: bool = typer.Option(False, "--discard-uncommitted", help="Remove the worktree even with uncommitted work."),
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+) -> None:
+    """Stop a live POC: removes its worktree and keeps its branch."""
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    result = _ops_call(lambda ops: ops.abandon_poc(repo_root, candidate_id, reason, discard))
+    typer.echo(f"Abandoned {candidate_id}: {result.isolation_note}"
+               + (f"; branch {result.kept_branch} kept" if result.kept_branch else ""))
+
+
+def _set_autonomy(path: Path, enabled: bool) -> None:
+    from .config import set_autonomy_enabled
+
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    before = set_autonomy_enabled(repo_root / DEFAULT_CONFIG_FILENAME, enabled)
+    state = "on" if enabled else "paused"
+    typer.echo(f"Autonomy {state}" + (" (it already was)" if before == enabled else "")
+               + ("" if enabled else ": `teletran run` stops after review, and nothing is selected or planned."))
+
+
+@app.command()
+def pause(path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml.")) -> None:
+    """The kill switch: sets autonomy.enabled to false in poc-mas.yaml (PRD §8)."""
+    _set_autonomy(path, False)
+
+
+@app.command()
+def resume(path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml.")) -> None:
+    """Turns autonomy back on."""
+    _set_autonomy(path, True)
 
 
 brief_app = typer.Typer(help="The Product Brief every score is grounded in (PRD §8.1).")

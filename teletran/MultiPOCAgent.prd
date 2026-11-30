@@ -153,7 +153,7 @@ the design.
 | **Investigator** | Check the claims of scored candidates; drill down into what wrappers build on | Yes, thinking on | One scored candidate, its evidence, the Critic's requests | Verified evidence; drill-down candidates (`origin: drill-down`) | Bounded read-only tool loop: `fetch_page`, repo-file reader, search by method name (§9.3) |
 | **Critic** | Challenge the top of the ranking before anything is selected | Yes, thinking on | The top candidates side by side: scores, grounding, evidence, the brief | Objections, each citing a checkable fact; requests for evidence | One schema-constrained call per round; never writes a score (§9.3) |
 | **Selector** | Choose what to build this cycle | **No** | Ranked table, autonomy caps | `greenlight` | Deterministic code (§8) |
-| **Planner** | Turn a greenlit candidate into a POC plan | Yes, thinking on | Brief, candidate, score, repo profile | `submit_plan` | One schema-constrained call |
+| **Planner** | Turn a greenlit candidate into a POC plan | Yes, thinking on | Brief, candidate, score, investigations, repo profile, files it opens in the POC's checkout | `submit_plan` | Bounded read-only tool loop (the Profiler's repo tools), so its checks name the repo's real tests and data |
 | **Builder** | Implement the plan in the POC worktree | Yes, thinking on | Plan, worktree, Evaluator feedback | Files in the worktree; commits made by the orchestrator | Bounded tool loop in the sandbox (§14) |
 | **Evaluator** | Judge the result against the plan's success criteria | Code first, then LLM | Plan, check outputs, diff summary | `report_outcome`, or feedback to the Builder | Run checks mechanically, then one schema-constrained verdict |
 
@@ -225,8 +225,15 @@ moves into explicit, enforced limits:
   in cooldown, and its `weighted_total` is at or above `autonomy.build_threshold`.
   Eligible candidates are taken in ranked order.
 - **Throughput caps.** `autonomy.max_builds_per_cycle` (default 1) and
-  `autonomy.max_active_pocs` (default 2, counting `awaiting-approval`). Without
-  caps a generous Reviewer becomes a runaway build queue.
+  `autonomy.max_active_pocs` (default 2). Every POC holding a worktree counts:
+  `greenlit`, `planned`, `in-progress`, `awaiting-approval` and `needs-attention`, so
+  failures nobody reads stop new builds rather than piling up. Without caps a
+  generous Reviewer becomes a runaway build queue.
+- **Rejection with a cooldown.** `teletran reject <id> --days N` means "not now":
+  when the cooldown passes, the Selector puts the candidate back where its score
+  places it (stale if the brief has moved on). Without `--days` it is for good. A
+  person's `teletran greenlight` may overrule the relevance gate or their own veto;
+  the Selector picks only `scored` candidates.
 - **Budget per POC**: wall-clock minutes (`builder_budget_minutes`), Builder tool
   steps (`llm.roles.builder.max_steps`) and Evaluator rounds
   (`autonomy.max_eval_rounds`). The orchestrator enforces all three (§14).
@@ -431,7 +438,7 @@ llm:
     reviewer: { thinking: false, max_tokens: 2500 }
     investigator: { thinking: true, max_tokens: 6000, max_steps: 12 }
     critic:   { thinking: true,  max_tokens: 16000 }
-    planner:  { thinking: true,  max_tokens: 6000 }
+    planner:  { thinking: true,  max_tokens: 6000, max_steps: 10 }
     builder:  { thinking: true,  max_tokens: 8000, max_steps: 40 }
     evaluator:{ thinking: true,  max_tokens: 4000 }
 review:
@@ -488,6 +495,21 @@ revised plan is a new version, `plan.v2.yaml`, and the reason is recorded).
 - `budget_minutes` — at most `builder_budget_minutes`
 
 A plan with no runnable `check` is refused. Signs of oil have to be observable.
+Ops refuses, listing every problem at once so the Planner fixes them in one pass:
+
+- a check whose exit code isn't the command's own: `||`, commands after `;`, a
+  pipeline (its exit code is the last command's; `expect_output` checks what a
+  command prints), a trailing `&`, several lines
+- a check made only of commands that can't fail (`echo`, `true`, `cd`, `exit`)
+- a dependency that isn't a PyPI name with an optional version: a URL or a path
+  can't be checked for existence and age before install (§14.3)
+- no steps, more than 15, no success criterion, more than 8, or a budget outside
+  1..`builder_budget_minutes`
+
+A Planner that ends without a plan (out of steps, or prose instead of tool calls)
+leaves the POC `needs-attention`. An unreachable model leaves it `greenlit`, and the
+next run plans it. Teletran's worktrees live under `.teletran/`, which ignores
+itself, so the host repo's `git status` stays clean.
 
 ### 12.4 Outcome Report (`poc-results/<id>/report.md`)
 

@@ -167,13 +167,22 @@ whose output Teletran can already check mechanically.
       rules (16.5 → 12.0), flagged all three no-code dismissals, and the rescore put
       the one with an abstract back in the ranking. Drill-down found CellViT through
       `cellseg_models`' references.
-- **13e — Selector, Planner and the new statuses.** The selection policy and the
+- **13e — Selector, Planner and the new statuses.** *(done)* The selection policy and the
   `autonomy:` caps; `greenlight` as before; the Planner writing
   `poc-results/<id>/plan.yaml` through `submit_plan`, which refuses a plan with no
   runnable check. Statuses `planned`, `awaiting-approval`, `needs-attention`;
   `plan_path` replaces `prd_path`; schema 4 → 5. `teletran greenlight`, `reject`,
   `pause`, `resume`. *Demoable:* a run selects the top candidate within the caps
   and stores a plan whose checks are commands.
+  *Met 2026-11-30:* on the clone, the Selector took cellseg_models (average 4.00)
+  over Cassini (3.67) under `max_builds_per_cycle: 1`; the Planner read the repo in
+  its worktree and stored a plan whose check is `python poc_compare_segmentation.py`
+  with an `expect_output`. Built beyond the spec: the Planner is a read-only tool
+  loop rather than one call; `reject --days` cooldowns; `abandon` on the CLI.
+  Open: the first plan's check compares cell counts with the current pipeline
+  (pass at 50-200 % of baseline), a feasibility test rather than a quality one, and
+  it didn't use the masks in `tests/fixtures`. A plan reviewer is a candidate for
+  the backlog once the Evaluator shows how much weak checks cost.
 - **13f — Sandbox, Builder and the orchestrator.** `orchestrator/` with the SQLite
   checkpointer and the POC graph; `sandbox/docker.py` (the isolation in PRD §14.1,
   verified by tests that a write outside `/work` and an outbound request both
