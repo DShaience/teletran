@@ -25,6 +25,24 @@ MAX_WRITE_BYTES = 400_000
 NOT_WRITABLE = {".git", ".deps", ".data"}
 
 
+def _nearest(text: str, old: str) -> str:
+    """Where `old` was probably aimed, copied exactly. Seen live: a model retyped a
+    block with 6-space indents where the file had 12, and failed the same way twice;
+    shown the file's exact lines, it can copy them."""
+    wanted = [line.strip() for line in old.splitlines() if line.strip()]
+    if not wanted:
+        return "`old` is empty."
+    lines = text.splitlines()
+    starts = [i for i, line in enumerate(lines) if line.strip() == wanted[0]]
+    if not starts:
+        return f"No line of the file is {wanted[0]!r} (ignoring indentation); read_file it and copy exactly."
+    start = starts[0]
+    block = "\n".join(lines[start:start + max(len(old.splitlines()), 1) + 2])
+    return (f"The nearest match starts at line {start + 1}"
+            + (f" (one of {len(starts)})" if len(starts) > 1 else "")
+            + "; its exact text, indentation included, is:\n" + block)
+
+
 class NeedsApproval(Exception):
     def __init__(self, kind: str, detail: str, why: str = "") -> None:
         super().__init__(f"{kind}: {detail}")
@@ -76,9 +94,11 @@ class BuilderTools:
         old, new = str(args.get("old") or ""), str(args.get("new") or "")
         text = target.read_text(encoding="utf-8")
         count = text.count(old) if old else 0
-        if count != 1:
-            raise ToolError(f"`old` must appear exactly once in the file; it appears {count} times. "
-                            "Copy it exactly, with more surrounding lines to make it unique.")
+        if count > 1:
+            raise ToolError(f"`old` appears {count} times; it must appear exactly once. "
+                            "Include more surrounding lines to make it unique.")
+        if count == 0:
+            raise ToolError("`old` doesn't appear in the file. " + _nearest(text, old))
         target.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
         self.changed = True
         return f"replaced 1 occurrence in {target.relative_to(self.worktree).as_posix()}"

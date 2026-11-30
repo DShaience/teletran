@@ -46,6 +46,19 @@ def test_the_builder_writes_only_its_own_files(tmp_path, path, message) -> None:
         tools(tmp_path).write_file({"path": path, "content": "x"})
 
 
+def test_a_replace_with_the_wrong_indentation_is_shown_the_exact_text(tmp_path) -> None:
+    """Seen live: the Builder retyped a block with 6-space indents where the file had
+    12, and failed the same way again and again on "appears 0 times"."""
+    builder = tools(tmp_path)
+    builder.write_file({"path": "poc_eval.py", "content": "def f(p):\n            if p:\n                return 1\n"})
+
+    with pytest.raises(ToolError) as refused:
+        builder.replace_in_file({"path": "poc_eval.py", "old": "      if p:\n          return 1", "new": "x"})
+
+    assert "starts at line 2" in str(refused.value)
+    assert "\n            if p:\n                return 1" in str(refused.value)
+
+
 def test_a_write_through_a_symlink_out_of_the_worktree_is_refused(tmp_path) -> None:
     outside_dir = tmp_path.parent / f"{tmp_path.name}-elsewhere"
     outside_dir.mkdir()
