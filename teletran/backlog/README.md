@@ -24,6 +24,7 @@ permanent record. This directory is a queue, not a history.
 | [`agents-symbol-outlines`](agents-symbol-outlines.md) | agents | medium | The repo profile can't say what the code contains, and a local model's context can't afford to find out by reading |
 | [`agents-second-opinion-sampling`](agents-second-opinion-sampling.md) | agents | medium | Its "runs unattended" trigger fired with revision 2; scheduled with Phase 14 |
 | [`agents-lessons-rollup`](agents-lessons-rollup.md) | agents | small | Blocked: needs ~20 completed outcomes, and there are none |
+| [`agents-feedback-aggregation`](agents-feedback-aggregation.md) | agents | medium | Critic objections, Evaluator verdicts and your overrides, rolled up to find systematic agent errors; waits for real objections |
 | [`collector-sourcing-expansion`](collector-sourcing-expansion.md) | collector | medium | Agent-proposed queries moved into the PRD; brief-chosen venues and arXiv feeds remain |
 | [`collector-prior-decision-links`](collector-prior-decision-links.md) | collector | small | Nothing surfaces "we decided about this before"; keyword links, computed at collection |
 | [`project-prd-promises-vs-code`](project-prd-promises-vs-code.md) | project | small | Mostly resolved by revision 2; the reject cooldown remains, and a re-check after Phase 13 |

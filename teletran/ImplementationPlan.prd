@@ -145,14 +145,25 @@ whose output Teletran can already check mechanically.
     GitHub source keeps its star floor and widens the window instead; GitHub
     sources default to `GITHUB_TOKEN`. *Demoable:* re-reviewing that run drops
     the three repos out of the top five.
-  - *Part 2:* the Investigator, a read-only tool-using agent for candidates that
-    survive review: `fetch_page` (http(s) only, size-capped, no private or
-    loopback addresses, so a crafted link can't reach the local model server),
-    a repo-file reader, and a search by method name. It verifies claims against
-    sources an API search doesn't return (leaderboards, linked code) and turns
-    `underlying_methods` the product doesn't already use into new candidates
-    (`origin: drill-down`, one level, at most 3 each). JavaScript-only pages
-    (Kaggle leaderboards) wait for a headless browser, if the gap proves costly.
+  - *Part 2: Investigator and Critic* (PRD §9.3).
+    - The Investigator: a read-only tool loop over the top `review.critic_top_n`
+      with `fetch_page` (http(s) only, size-capped, no private or loopback
+      addresses, so a crafted link can't reach the local model server), a
+      repo-file reader, and a search by method name. It verifies claims against
+      sources an API search doesn't return (leaderboards, linked code), and turns
+      `underlying_methods` the product doesn't already use into new candidates
+      (`origin: drill-down`, one level, at most 3 each).
+    - The Critic: one call over those candidates side by side, returning typed
+      objections that each cite a checkable fact, or requests for evidence.
+      `review.critic_rounds` (default 1) bounds the Critic ⇄ Investigator loop;
+      a round with no significant objection and no request ends it early. The
+      Reviewer rescores what was objected to, and may reject an objection with a
+      reason. Ops records every objection, its outcome, and the score change.
+    - Roles `investigator` and `critic` in `llm.roles`; a `review:` config section.
+    - JavaScript-only pages (Kaggle leaderboards) wait for a headless browser, if
+      the gap proves costly.
+    - *Demoable:* on the clone, the Critic flags the two papers still dismissed
+      for having no linked code, and the Reviewer's rescore takes them back in.
 - **13e — Selector, Planner and the new statuses.** The selection policy and the
   `autonomy:` caps; `greenlight` as before; the Planner writing
   `poc-results/<id>/plan.yaml` through `submit_plan`, which refuses a plan with no

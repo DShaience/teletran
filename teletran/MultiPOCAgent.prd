@@ -150,6 +150,8 @@ the design.
 | **Profiler** | Draft the Product Brief | Yes, thinking on | Repo profile, files it opens, interview answers | `submit_product_brief` | Tool loop (read-only repo tools + `ask_human`) |
 | **Scout** | Find candidates | **Mostly no** | Config, brief | Pending ledger entries | The model-free Collector. An optional LLM step turns the brief into extra search queries (§12.8) |
 | **Reviewer** | Triage and score each pending candidate | Yes, thinking off by default | Brief, rubric, one candidate, prior decisions on similar entries | `dismiss` or `submit_score` | One schema-constrained call; one retry with the validation error if ops refuses it |
+| **Investigator** | Check the claims of scored candidates; drill down into what wrappers build on | Yes, thinking on | One scored candidate, its evidence, the Critic's requests | Verified evidence; drill-down candidates (`origin: drill-down`) | Bounded read-only tool loop: `fetch_page`, repo-file reader, search by method name (§9.3) |
+| **Critic** | Challenge the top of the ranking before anything is selected | Yes, thinking on | The top candidates side by side: scores, grounding, evidence, the brief | Objections, each citing a checkable fact; requests for evidence | One schema-constrained call per round; never writes a score (§9.3) |
 | **Selector** | Choose what to build this cycle | **No** | Ranked table, autonomy caps | `greenlight` | Deterministic code (§8) |
 | **Planner** | Turn a greenlit candidate into a POC plan | Yes, thinking on | Brief, candidate, score, repo profile | `submit_plan` | One schema-constrained call |
 | **Builder** | Implement the plan in the POC worktree | Yes, thinking on | Plan, worktree, Evaluator feedback | Files in the worktree; commits made by the orchestrator | Bounded tool loop in the sandbox (§14) |
@@ -332,6 +334,52 @@ Teletran must not believe more than that.
   widens the window to established repos pushed recently. A repo with no traction
   that matters usually arrives through its paper.
 
+### 9.3 Investigator and Critic: challenging the ranking
+
+With no human gate before a build, the ranking is the decision, and one
+schema-constrained call per candidate made it. The re-review of the first run still
+showed that call ignoring its own rubric (two papers dismissed for having no linked
+code, after the prompt said that is never a reason). Something has to read the
+ranking critically, with facts the Reviewer didn't have.
+
+```
+Reviewer ─▶ Investigator ─▶ Critic ──objections──▶ Reviewer rescores ─▶ Selector
+                 ▲             │
+                 └──requests───┘   at most review.critic_rounds times (default 1)
+```
+
+- **The Investigator** runs on each candidate in the top `review.critic_top_n`
+  (default 5) or above the build threshold, whichever is more. It checks the claims
+  against sources an API search doesn't return (a leaderboard, the linked code, the
+  repo's own issues), records what it verified with the URLs it fetched, and turns
+  `underlying_methods` the product doesn't already use into drill-down candidates
+  (one level deep, at most 3 per candidate). `fetch_page` is http(s) only, size-capped,
+  and refuses private and loopback addresses, so a crafted link can't reach the local
+  model server or the LAN.
+- **The Critic** sees those candidates side by side, which the Reviewer never does,
+  and returns objections, each one typed:
+  `ungrounded` (the `product_fit` doesn't match the brief),
+  `evidence_mismatch` (the score or assessment contradicts the evidence),
+  `inconsistent` (ranked against another candidate in a way the evidence doesn't support),
+  `duplicate` (the same work as another entry),
+  `already_used` (the product already does this),
+  `rubric_violation` (e.g. a dismissal for a reason the rubric rules out).
+  Each objection cites a fact from the evidence record or a URL the Investigator
+  fetched; ops refuses one that cites nothing checkable, because a Critic told to
+  find fault will otherwise invent it. An objection may instead request evidence,
+  which goes back to the Investigator.
+- **Rounds.** `review.critic_rounds` (default 1) bounds the Critic ⇄ Investigator
+  loop. A round ends the loop early when the Critic makes no significant objection
+  (none that would move a candidate into or out of the build range, change a kind,
+  or flag a duplicate) and requests no evidence.
+- **Only the Reviewer scores.** Objections and new evidence go back to it as a
+  rescore of the affected candidates. It may reject an objection, with a recorded
+  reason. Ops records each objection, its outcome (`accepted`, `rejected`,
+  `withdrawn`), and the score change it caused, so Phase 14 can measure whether the
+  Critic's corrections were right.
+- **What the Critic doesn't do:** check a POC plan's success test. Whether a check
+  could pass by accident is a property of the plan, and belongs with the Evaluator.
+
 ## 10. Notification Stance (v1)
 
 **Passive.** `teletran status` prints what happened since the last run: new
@@ -372,13 +420,19 @@ llm:
   timeout_seconds: 300
   roles:                               # per-role overrides; all optional
     profiler: { thinking: true,  max_tokens: 8000 }
-    reviewer: { thinking: false, max_tokens: 1500 }
+    reviewer: { thinking: false, max_tokens: 2500 }
+    investigator: { thinking: true, max_tokens: 6000, max_steps: 12 }
+    critic:   { thinking: true,  max_tokens: 6000 }
     planner:  { thinking: true,  max_tokens: 6000 }
     builder:  { thinking: true,  max_tokens: 8000, max_steps: 40 }
     evaluator:{ thinking: true,  max_tokens: 4000 }
+review:
+  critic_rounds: 1                     # Critic <-> Investigator rounds; ends early with no significant objection (§9.3)
+  critic_top_n: 5                      # how much of the ranking is investigated and challenged
+  drill_down_per_candidate: 3
 autonomy:
   enabled: true
-  build_threshold: 3.5                 # minimum weighted_total to build
+  build_threshold: 3.5                 # minimum weighted average on the 1-5 scale (weighted_total / sum of weights)
   max_builds_per_cycle: 1
   max_active_pocs: 2
   max_eval_rounds: 2                   # Builder retries after a failed evaluation
