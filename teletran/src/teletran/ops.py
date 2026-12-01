@@ -30,6 +30,7 @@ from .models import (
     OBJECTION_TYPES,
     Approval,
     CheckResult,
+    EarlierAttempt,
     Evaluation,
     Investigation,
     LedgerEntry,
@@ -1086,6 +1087,57 @@ def rebuild_poc(repo_root: Path, candidate_id: str, note: str) -> LedgerEntry:
     return entry
 
 
+REVISITABLE = (POCStatus.COMPLETED_FAIL, POCStatus.INCONCLUSIVE, POCStatus.KILLED_EARLY)
+
+
+def revisit_poc(repo_root: Path, candidate_id: str, note: str) -> LedgerEntry:
+    """A person sends a finished POC back for another attempt at the same plan
+    (the Evaluator's `revisit-later`). The attempt is recorded and its report kept as
+    report.attempt<n>.md; its branch stays. The new attempt starts from the base
+    branch on a branch of its own, with the full round count, and the Builder is told
+    how the last attempt ended."""
+    entry = load_candidate(repo_root, candidate_id)
+    if entry.status not in REVISITABLE:
+        raise OpsError(f"{candidate_id} is {entry.status.value}; only a POC that ended "
+                       f"{', '.join(s.value for s in REVISITABLE)} can be revisited")
+    if not note.strip():
+        raise OpsError("a note is required: it is what the Builder starts from")
+    if not entry.plan_path or not (repo_root / entry.plan_path).is_file():
+        raise OpsError(f"{candidate_id} has no plan on disk to build again")
+    if entry.isolation_path and Path(entry.isolation_path).exists():
+        raise OpsError(f"{candidate_id} still has a worktree at {entry.isolation_path}; remove it first")
+    attempt = len(entry.earlier_attempts) + 1
+    report = None
+    if entry.report_path and (repo_root / entry.report_path).is_file():
+        kept = (repo_root / entry.report_path).with_name(f"report.attempt{attempt}.md")
+        (repo_root / entry.report_path).replace(kept)
+        report = kept.relative_to(repo_root).as_posix()
+    config = config_for(repo_root)
+    try:
+        mode, branch_name, path = git_ops.isolate_poc(repo_root, f"{candidate_id}-a{attempt + 1}",
+                                                      slugify(entry.title), config.base_branch)
+    except Exception as exc:  # noqa: BLE001 -- any isolation failure is a refusal, not a crash.
+        if report:
+            (repo_root / report).replace(repo_root / entry.report_path)
+        raise OpsError(f"could not isolate {candidate_id!r}: {exc}") from exc
+    entry.earlier_attempts.append(EarlierAttempt(
+        attempt=attempt, branch=entry.branch, status=entry.status.value, recommendation=entry.recommendation,
+        summary=entry.outcome_summary or "", rounds=entry.eval_round, build_minutes=entry.build_minutes,
+        report_path=report, revisited_at=datetime.now(timezone.utc), note=note.strip()))
+    entry.status = POCStatus.PLANNED
+    entry.isolation_mode, entry.isolation_path, entry.branch = mode, str(path), branch_name or None
+    entry.greenlit_at, entry.selected_by = datetime.now(timezone.utc), "human"
+    entry.build_started_at = entry.built_at = None
+    entry.build_stop_reason = entry.build_summary = None
+    entry.build_steps, entry.build_minutes, entry.build_installed = 0, 0.0, {}
+    entry.eval_round, entry.builder_feedback, entry.rebuild_note = 0, None, None
+    entry.evaluations = []
+    entry.outcome_summary = entry.recommendation = entry.report_path = None
+    entry.decision_reason = f"revisited for attempt {attempt + 1}: {note.strip()}"
+    save_entry(repo_root, entry)
+    return entry
+
+
 # ------------------------------------------------------------------ building (PRD §14)
 
 
@@ -1237,6 +1289,13 @@ def render_report(entry: LedgerEntry, plan: Optional[POCPlan], evaluation: Evalu
             passed = sum(c.passed for c in e.checks)
             lines.append(f"- Round {e.round}: {passed}/{len(e.checks)} check(s) passed; sent back: "
                          f"{' '.join(e.feedback.split())}")
+        lines.append("")
+    if entry.earlier_attempts:
+        lines += ["## Earlier attempts", ""]
+        for a in entry.earlier_attempts:
+            lines.append(f"- Attempt {a.attempt}: {a.status}, {a.recommendation or 'no recommendation'}; "
+                         f"branch `{a.branch}`; report `{a.report_path}`. {' '.join(a.summary.split())} "
+                         f"Revisited: {' '.join(a.note.split())}")
         lines.append("")
     lines += ["## Budget and provenance", "",
               f"- Builder: {entry.build_steps} step(s), {entry.build_minutes:g} minute(s) over "

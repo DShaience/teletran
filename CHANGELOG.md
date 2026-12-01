@@ -7,6 +7,13 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **`teletran revisit`.** The Evaluator's `revisit-later` now has a command behind
+  it. A POC that ended inconclusive, completed-fail or killed-early is built again
+  from the same plan, on a fresh branch from the base branch, with the full round
+  count. The earlier attempt is kept: its branch, its report as
+  `report.attempt<n>.md`, and a ledger record the new report lists. The Builder is
+  told how the last attempt ended, and gets the person's note.
+
 - **`teletran rebuild` and broken dependencies.** A person can send a
   needs-attention POC back for one fresh Builder round, on a new thread carrying
   their note and the Evaluator's last feedback. The round counts against

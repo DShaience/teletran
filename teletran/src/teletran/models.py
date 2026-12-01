@@ -229,6 +229,24 @@ class ScoreHistoryEntry(BaseModel):
     score: ScoreBreakdown
 
 
+class EarlierAttempt(BaseModel):
+    """A finished POC a person sent back for another attempt (`teletran revisit`): what
+    the attempt was and how it ended. Its code stays on its branch, its report in
+    report.attempt<n>.md."""
+
+    attempt: int
+    branch: Optional[str] = None
+    status: str
+    recommendation: Optional[str] = None
+    summary: str = ""
+    rounds: int = 0
+    build_minutes: float = 0.0
+    report_path: Optional[str] = None
+    revisited_at: datetime
+    note: str = ""
+    """Why the person revisited it."""
+
+
 class LedgerEntry(BaseModel):
     """Persistent memory for one candidate/POC, sharded one file per id (PRD §12.4, §13.1)."""
 
@@ -295,6 +313,8 @@ class LedgerEntry(BaseModel):
     """The Evaluator's feedback for the Builder's next round."""
     rebuild_note: Optional[str] = None
     """A person's note, when they sent a needs-attention POC back for a fresh round."""
+    earlier_attempts: list[EarlierAttempt] = Field(default_factory=list)
+    """Finished attempts at this same plan before the current one (`teletran revisit`)."""
     evaluations: list[Evaluation] = Field(default_factory=list)
     outcome_summary: Optional[str] = None
     recommendation: Optional[str] = None

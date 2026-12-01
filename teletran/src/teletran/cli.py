@@ -451,6 +451,20 @@ def rebuild(
 
 
 @app.command()
+def revisit(
+    candidate_id: str = typer.Argument(..., help="A POC that ended inconclusive, completed-fail or killed-early."),
+    note: str = typer.Option(..., "--note", help="Why, and what the Builder should do differently."),
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+) -> None:
+    """Build a finished POC's plan again, from the base branch; the earlier attempt is kept."""
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    entry = _ops_call(lambda ops: ops.revisit_poc(repo_root, candidate_id, note))
+    typer.echo(f"{candidate_id}: attempt {len(entry.earlier_attempts) + 1} on {entry.branch or entry.isolation_path}; "
+               f"the next run builds it.")
+
+
+@app.command()
 def replan(
     candidate_id: str = typer.Argument(..., help="A planned POC that hasn't started building."),
     reason: str = typer.Option(..., "--reason", help="Why the plan is being revised, kept with the new plan."),

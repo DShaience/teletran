@@ -98,6 +98,13 @@ def _opening(repo_root: Path, entry: LedgerEntry, plan: POCPlan, prepared: str) 
         sort_keys=False, allow_unicode=True)
     opening = (f"# The POC: {entry.title}\n\nSource: {entry.source}\n\n# The plan (fixed; you implement it)\n\n"
                f"{plan_text}\n# Environment\n\n{prepared}\n\n# The repo (a map)\n\n{clip(profile, 8000)}")
+    if entry.earlier_attempts and entry.eval_round == 0:
+        last = entry.earlier_attempts[-1]
+        opening += (f"\n\n# Attempt {last.attempt + 1}: this plan was built before\n\n"
+                    f"Attempt {last.attempt} ended {last.status} after {last.rounds} round(s). Its summary:\n"
+                    f"<summary>\n{last.summary}\n</summary>\n\nThis attempt starts fresh from the base branch; "
+                    f"nothing of the earlier code is here. A person sent it back with this note:\n"
+                    f"<note>\n{last.note}\n</note>")
     if entry.rebuild_note:
         opening += (f"\n\n# Round {entry.eval_round + 1}: a person sent the POC back\n\n"
                     f"The last round stopped on a failure outside your control. Your earlier rounds' files "

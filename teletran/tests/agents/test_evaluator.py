@@ -153,3 +153,34 @@ def test_an_unreachable_model_leaves_the_poc_to_evaluate_next_run(repo) -> None:
     assert stored.status == POCStatus.IN_PROGRESS and ops.awaiting_evaluation(stored)
     assert evaluate_built(repo, Model(verdict()), Tracer.disabled(), sandbox_factory=Sandbox)[0].state == \
         "completed-pass"
+
+
+def test_a_revisited_poc_is_built_again_fresh_and_its_earlier_attempt_kept(repo) -> None:
+    """The Evaluator recommends revisit-later; a person sends it back for another go."""
+    Sandbox.answers = [CommandResult(1, "ModuleNotFoundError: embedseg"), CommandResult(0, "F1 0.93")]
+    model = Model(calls(("write_file", {"path": "poc/stub.py", "content": "x\n"})),
+                  calls(("finish", {"summary": "the package is broken"})),
+                  verdict(status="inconclusive", recommendation="revisit-later", summary="The package didn't import."),
+                  calls(("write_file", {"path": "poc/filter.py", "content": "print('F1 0.93')\n"})),
+                  calls(("finish", {"summary": "built it"})),
+                  verdict())
+    run(repo, model)
+    first = load_entry(repo, "c1")
+    with pytest.raises(ops.OpsError, match="a note is required"):
+        ops.revisit_poc(repo, "c1", " ")
+
+    ops.revisit_poc(repo, "c1", "a Teletran bug broke the last attempt")
+    run(repo, model)
+
+    stored = load_entry(repo, "c1")
+    assert stored.status == POCStatus.COMPLETED_PASS and stored.branch != first.branch
+    [earlier] = stored.earlier_attempts
+    assert (earlier.status, earlier.branch) == ("inconclusive", first.branch)
+    assert "The package didn't import." in (repo / earlier.report_path).read_text(encoding="utf-8")
+    opening = model.sent[3][1]["content"]
+    assert "Attempt 2" in opening and "a Teletran bug broke the last attempt" in opening
+    tracked = git(repo, "ls-tree", "-r", "--name-only", stored.branch)
+    assert "poc/filter.py" in tracked and "poc/stub.py" not in tracked  # fresh from the base branch
+    assert "Attempt 1: inconclusive" in (repo / stored.report_path).read_text(encoding="utf-8")
+    with pytest.raises(ops.OpsError, match="only a POC that ended"):
+        ops.revisit_poc(repo, "c1", "again")
