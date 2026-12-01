@@ -144,6 +144,10 @@ def test_a_needs_attention_poc_sent_back_gets_a_fresh_round_with_the_note(repo) 
     with pytest.raises(ops.OpsError, match="a note is required"):
         ops.rebuild_poc(repo, "c1", " ")
     crashed_thread = thread_id(load_entry(repo, "c1"))
+    # Seen live: a crashed round's uncommitted stub package shadowed the installed one.
+    stub = Path(load_entry(repo, "c1").isolation_path) / "EmbedSeg" / "__init__.py"
+    stub.parent.mkdir()
+    stub.write_text("", encoding="utf-8")
 
     ops.rebuild_poc(repo, "c1", "the package is broken; write the comparison script anyway")
 
@@ -152,6 +156,7 @@ def test_a_needs_attention_poc_sent_back_gets_a_fresh_round_with_the_note(repo) 
     assert advance(repo, model)[0].state == "built"
     opening = " ".join(m["content"] for m in model.sent[-1] if m.get("role") == "user")
     assert "a person sent the POC back" in opening and "write the comparison script anyway" in opening
+    assert not stub.parent.exists() and "EmbedSeg/__init__.py" in opening
     with pytest.raises(ops.OpsError, match="only a needs-attention POC"):
         ops.rebuild_poc(repo, "c1", "again")
 

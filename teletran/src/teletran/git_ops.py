@@ -249,7 +249,7 @@ def check_worktree_link(repo_root: Path, worktree: Path) -> None:
         raise ValueError(f"{link} points outside {admin}; refusing to run git there")
 
 
-def _is_link(path: Path) -> bool:
+def is_link(path: Path) -> bool:
     """A symlink, or on Windows any reparse point. A link the Builder makes in the
     sandbox (`ln -s` into /deps) is a WSL reparse point on a Windows host: Python
     doesn't call it a link, and git can't open it to index it. Seen live: staging one
@@ -260,6 +260,39 @@ def _is_link(path: Path) -> bool:
         return False
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0)
                                               & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
+def clear_leftovers(repo_root: Path, worktree: Path) -> list[str]:
+    """Before a new Builder round: removes what the last round left on disk but never
+    committed (symlinks, and files a crash kept from being committed), so the round
+    starts from the committed state its opening describes. Seen live: round 3's
+    links and stub package were still in /work, and round 4's `import EmbedSeg`
+    loaded the stub instead of the installed package. `.deps/`, `.data/`, ignored
+    files and files too big to commit stay. Returns what was removed."""
+    check_worktree_link(repo_root, worktree)
+    changed = _run_git(worktree, ["ls-files", "--others", "--exclude-standard", "-z",
+                                  "--", ".", *POC_EXCLUDES]).stdout.split("\0")
+    removed = []
+    for rel in filter(None, changed):
+        path = worktree / rel
+        try:
+            if is_link(path):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    os.rmdir(path)  # a Windows directory link
+            elif path.is_file() and path.stat().st_size <= MAX_COMMITTED_FILE_BYTES:
+                path.unlink()
+            else:
+                continue
+        except OSError:
+            continue
+        removed.append(rel)
+    for directory in sorted({(worktree / rel).parent for rel in removed}, key=lambda p: len(p.parts), reverse=True):
+        while directory != worktree and directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()
+            directory = directory.parent
+    return sorted(removed)
 
 
 def commit_poc_step(repo_root: Path, worktree: Path, message: str) -> tuple[str, list[str]]:
@@ -275,7 +308,7 @@ def commit_poc_step(repo_root: Path, worktree: Path, message: str) -> tuple[str,
         raise ValueError(f"refusing to commit in {worktree}: it is on {branch!r}, not a POC branch")
     changed = _run_git(worktree, ["ls-files", "--others", "--modified", "--exclude-standard", "-z",
                                   "--", ".", *POC_EXCLUDES]).stdout.split("\0")
-    links = sorted({rel for rel in filter(None, changed) if _is_link(worktree / rel)})
+    links = sorted({rel for rel in filter(None, changed) if is_link(worktree / rel)})
     _run_git(worktree, ["add", "-A", "--", ".", *POC_EXCLUDES, *(f":(exclude,literal){rel}" for rel in links)])
     staged = _run_git(worktree, ["diff", "--cached", "--name-only", "-z"]).stdout.split("\0")
     left_out = list(links)

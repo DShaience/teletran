@@ -13,6 +13,7 @@ import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
+from ..git_ops import is_link
 from .loop import Tool, ToolError, object_schema
 
 MAX_READ_LINES = 400
@@ -89,10 +90,14 @@ class RepoReader:
         if not target.is_dir():
             raise ToolError(f"{args.get('path')!r} is not a directory")
         entries = []
-        for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        for child in sorted(target.iterdir(), key=lambda p: (is_link(p) or not p.is_dir(), p.name.lower())):
             if child.name in HIDDEN_DIRS:
                 continue
-            if child.is_dir():
+            if is_link(child):
+                # Seen live: a link made in the sandbox can't even be stat'ed on a
+                # Windows host, and doing so failed the whole tool call.
+                entries.append(f"{child.name}  (a symlink; not followed, never committed)")
+            elif child.is_dir():
                 entries.append(f"{child.name}/")
             else:
                 entries.append(f"{child.name}  ({child.stat().st_size} bytes)")
@@ -102,8 +107,8 @@ class RepoReader:
 
     def read_file(self, args: dict) -> str:
         target = resolve_inside(self.root, args.get("path", ""))
-        if not target.is_file():
-            raise ToolError(f"{args.get('path')!r} is not a file")
+        if is_link(target) or not target.is_file():
+            raise ToolError(f"{args.get('path')!r} is not a file" + (" (it is a symlink)" if is_link(target) else ""))
         if is_secret(target):
             raise ToolError(f"{args.get('path')!r} looks like a secrets file and is not readable")
         data = target.read_bytes()

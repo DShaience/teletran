@@ -14,6 +14,12 @@ first.
   package imports, try at most two real fixes, never patch around it (seen live:
   symlinks into /deps), still write the parts that don't depend on it, and report
   the evidence.
+  - A new round starts from what is committed: links and small uncommitted files
+    a crashed round left behind are removed first, and the Builder is told. Seen
+    live: round 3's stub `EmbedSeg/` package was still on disk and shadowed the
+    installed one in round 4.
+  - `list_dir` and `read_file` no longer fail on a link made in the sandbox; it is
+    listed as a link and not followed.
 
 - **MCP retired (Phase 13h).** `mcp_server/`, `teletran serve`, the `mcp`
   dependency and its one adapter test are gone, along with the views and the

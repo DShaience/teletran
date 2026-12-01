@@ -144,6 +144,12 @@ class Build:
         if state.get("messages"):
             return {}
         lines = []
+        entry = load_entry(self.repo_root, self.entry_id)
+        if entry.eval_round and self.commits:
+            removed = git_ops.clear_leftovers(self.repo_root, self.worktree)
+            if removed:
+                lines.append("Removed what the last round left uncommitted (symlinks, or files a crash kept out): "
+                             + ", ".join(removed[:20]) + (" ..." if len(removed) > 20 else ""))
         if self.plan.dependencies:
             try:
                 lines.append("Plan dependencies: " + self.tools.install(list(self.plan.dependencies)))
@@ -158,7 +164,6 @@ class Build:
         system = PROMPT.read_text(encoding="utf-8").format(
             max_steps=self.max_steps, budget=self.plan.budget_minutes,
             command_timeout=self.tools.config.command_timeout_seconds)
-        entry = load_entry(self.repo_root, self.entry_id)
         return {"messages": [{"role": "system", "content": system},
                              {"role": "user", "content": _opening(self.repo_root, entry, self.plan, prepared)}],
                 "step": 0, "seconds": 0.0, "pending": [], "approval": None, "recent": [], "prose": 0,
