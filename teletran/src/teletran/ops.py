@@ -1063,6 +1063,29 @@ def mark_needs_attention(repo_root: Path, candidate_id: str, reason: str) -> Led
     return entry
 
 
+def rebuild_poc(repo_root: Path, candidate_id: str, note: str) -> LedgerEntry:
+    """A person sends a needs-attention POC back to the Builder for one fresh round
+    (PRD §15): a new thread, starting from what is committed, carrying their note and
+    the Evaluator's last feedback. The round counts against max_eval_rounds, so once
+    those are spent the Evaluator reaches an outcome rather than retrying."""
+    entry = load_candidate(repo_root, candidate_id)
+    if entry.status != POCStatus.NEEDS_ATTENTION:
+        raise OpsError(f"{candidate_id} is {entry.status.value}; only a needs-attention POC can be rebuilt")
+    if not note.strip():
+        raise OpsError("a note is required: it is what the Builder starts from")
+    if not entry.plan_path or not entry.build_started_at:
+        raise OpsError(f"{candidate_id} never started building; there is nothing to rebuild")
+    if not entry.isolation_path or not Path(entry.isolation_path).is_dir():
+        raise OpsError(f"{candidate_id}'s worktree is gone ({entry.isolation_path}); abandon it instead")
+    entry.status = POCStatus.IN_PROGRESS
+    entry.eval_round += 1
+    entry.rebuild_note = note.strip()
+    entry.built_at = None
+    entry.decision_reason = f"sent back for a fresh round: {note.strip()}"
+    save_entry(repo_root, entry)
+    return entry
+
+
 # ------------------------------------------------------------------ building (PRD §14)
 
 
@@ -1167,6 +1190,7 @@ def return_to_builder(repo_root: Path, candidate_id: str, evaluation: Evaluation
     entry.evaluations.append(evaluation)
     entry.eval_round += 1
     entry.builder_feedback = evaluation.feedback.strip()
+    entry.rebuild_note = None
     entry.built_at = None
     save_entry(repo_root, entry)
     return entry

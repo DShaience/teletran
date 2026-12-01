@@ -438,6 +438,19 @@ def abandon(
 
 
 @app.command()
+def rebuild(
+    candidate_id: str = typer.Argument(..., help="A needs-attention POC."),
+    note: str = typer.Option(..., "--note", help="What the Builder should know; it starts from this."),
+    path: Path = typer.Option(Path("."), "--path", help="Repo root containing poc-mas.yaml."),
+) -> None:
+    """Send a needs-attention POC back for one fresh Builder round; the next run builds it."""
+    repo_root = path.resolve()
+    _require_config(repo_root)
+    entry = _ops_call(lambda ops: ops.rebuild_poc(repo_root, candidate_id, note))
+    typer.echo(f"{candidate_id} goes back to the Builder for round {entry.eval_round + 1} on the next run.")
+
+
+@app.command()
 def replan(
     candidate_id: str = typer.Argument(..., help="A planned POC that hasn't started building."),
     reason: str = typer.Option(..., "--reason", help="Why the plan is being revised, kept with the new plan."),

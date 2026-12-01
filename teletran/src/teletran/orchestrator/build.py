@@ -98,12 +98,18 @@ def _opening(repo_root: Path, entry: LedgerEntry, plan: POCPlan, prepared: str) 
         sort_keys=False, allow_unicode=True)
     opening = (f"# The POC: {entry.title}\n\nSource: {entry.source}\n\n# The plan (fixed; you implement it)\n\n"
                f"{plan_text}\n# Environment\n\n{prepared}\n\n# The repo (a map)\n\n{clip(profile, 8000)}")
+    if entry.rebuild_note:
+        opening += (f"\n\n# Round {entry.eval_round + 1}: a person sent the POC back\n\n"
+                    f"The last round stopped on a failure outside your control. Your earlier rounds' files "
+                    f"are in the worktree. Their note:\n<note>\n{entry.rebuild_note}\n</note>")
     if entry.builder_feedback and entry.evaluations:
         last = entry.evaluations[-1]
         checks = "\n".join(f"- {c.check}: " + ("timed out" if c.timed_out else f"exit {c.exit_code}")
                            + (", expect_output not matched" if c.output_matched is False else "")
                            + f"\n  output ends: {' '.join(c.excerpt[-400:].split())}" for c in last.checks)
-        opening += (f"\n\n# Round {entry.eval_round + 1}: the Evaluator sent the POC back\n\n"
+        heading = ("## The Evaluator's last judgement" if entry.rebuild_note
+                   else f"# Round {entry.eval_round + 1}: the Evaluator sent the POC back")
+        opening += (f"\n\n{heading}\n\n"
                     f"Your earlier round's files are in the worktree, committed. The checks, as the Evaluator "
                     f"ran them:\n{checks}\n\nThe Evaluator's feedback:\n<feedback>\n{entry.builder_feedback}\n"
                     f"</feedback>\n\nStart from what is there; don't rebuild it.")

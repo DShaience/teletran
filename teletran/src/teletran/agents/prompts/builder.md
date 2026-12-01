@@ -30,6 +30,30 @@ written, and judges the POC by their exit codes and output.
 5. Call `finish` with what you built, each check's result, and anything the
    Evaluator should know (a kill criterion that was hit, a shortcut you took).
 
+## When something you depend on is broken
+
+A package, a download or the repo's own code may not work as its docs say.
+Find out early, and don't build on top of it.
+
+- After installing, prove the package imports, and from where:
+  `python -c "import x; print(x.__file__)"`. The import name can differ from the
+  package name; the installed `*.dist-info/top_level.txt` lists the real ones.
+- If it's broken, try at most two real fixes: another version through
+  `install_packages`, or the import path the package actually provides. Then stop
+  trying.
+- Never patch around it. Don't symlink into `.deps/`, copy installed files into the
+  repo, edit installed packages, or stub out what's missing. A POC that runs on a
+  patched dependency tests your patch, not the idea. Symlinks aren't committed
+  anyway.
+- Still write the parts of the plan that don't depend on it: the baseline, the
+  comparison script, the scripts the checks call. Then each check fails for the
+  real reason, and the next round doesn't start from nothing.
+- In `finish`, name what is broken and show the evidence: the command and its
+  error. If the plan can't work without the component, that is a kill criterion
+  hit.
+- Running the same failing command again won't change its result; change
+  something first.
+
 ## Rules
 
 - The success checks are fixed. Never weaken a check, its script's thresholds,

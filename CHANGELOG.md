@@ -7,6 +7,14 @@ first.
 
 ## Unreleased (`MAS-refactor` branch)
 
+- **`teletran rebuild` and broken dependencies.** A person can send a
+  needs-attention POC back for one fresh Builder round, on a new thread carrying
+  their note and the Evaluator's last feedback. The round counts against
+  `max_eval_rounds`. The Builder's prompt now covers broken components: prove a
+  package imports, try at most two real fixes, never patch around it (seen live:
+  symlinks into /deps), still write the parts that don't depend on it, and report
+  the evidence.
+
 - **MCP retired (Phase 13h).** `mcp_server/`, `teletran serve`, the `mcp`
   dependency and its one adapter test are gone, along with the views and the
   helper only its resources used. Every rule was already tested through ops. The

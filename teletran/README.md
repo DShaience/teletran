@@ -125,6 +125,7 @@ teletran deny <id> --reason "..."      # the next run resumes the POC with your 
 teletran greenlight <id>               # build this, whatever the Selector would pick
 teletran reject <id> --reason "..." [--days N]   # never, or not for N days
 teletran abandon <id> --reason "..."   # stop a live POC; its branch is kept
+teletran rebuild <id> --note "..."     # one fresh Builder round for a needs-attention POC
 teletran replan <id> --reason "..."    # a revised plan for a POC that hasn't started building
 teletran pause / teletran resume       # the kill switch: runs stop after review
 ```

@@ -293,6 +293,8 @@ class LedgerEntry(BaseModel):
     """Evaluations done so far; round n+1's Builder works on round n's feedback."""
     builder_feedback: Optional[str] = None
     """The Evaluator's feedback for the Builder's next round."""
+    rebuild_note: Optional[str] = None
+    """A person's note, when they sent a needs-attention POC back for a fresh round."""
     evaluations: list[Evaluation] = Field(default_factory=list)
     outcome_summary: Optional[str] = None
     recommendation: Optional[str] = None

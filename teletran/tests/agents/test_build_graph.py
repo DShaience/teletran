@@ -13,7 +13,7 @@ from teletran.agents.builder_tools import BuilderTools
 from teletran.ledger import load_entry
 from teletran.llm import LLMError
 from teletran.models import POCStatus
-from teletran.orchestrator.build import advance_pocs
+from teletran.orchestrator.build import advance_pocs, thread_id
 from teletran.sandbox.docker import CommandResult, InstallResult
 from teletran.trace import Tracer
 
@@ -129,6 +129,31 @@ def test_the_builders_work_is_committed_on_the_poc_branch_only(repo) -> None:
     tracked = git(worktree, "ls-files")
     assert "poc/filter.py" in tracked and ".data/" not in tracked  # downloads aren't committed
     assert "poc/filter.py" not in git(repo, "ls-tree", "-r", "--name-only", "main")
+
+
+def test_a_needs_attention_poc_sent_back_gets_a_fresh_round_with_the_note(repo) -> None:
+    class Crashing(Model):
+        def chat(self, *args, **kwargs):
+            if not self.sent:
+                self.sent.append(None)
+                raise RuntimeError("git couldn't index a file")
+            return super().chat(*args, **kwargs)
+
+    model = Crashing(calls(("finish", {"summary": "done"})))
+    assert advance(repo, model)[0].state == "needs-attention"
+    with pytest.raises(ops.OpsError, match="a note is required"):
+        ops.rebuild_poc(repo, "c1", " ")
+    crashed_thread = thread_id(load_entry(repo, "c1"))
+
+    ops.rebuild_poc(repo, "c1", "the package is broken; write the comparison script anyway")
+
+    assert load_entry(repo, "c1").status == POCStatus.IN_PROGRESS
+    assert thread_id(load_entry(repo, "c1")) != crashed_thread  # not resumed mid-crash
+    assert advance(repo, model)[0].state == "built"
+    opening = " ".join(m["content"] for m in model.sent[-1] if m.get("role") == "user")
+    assert "a person sent the POC back" in opening and "write the comparison script anyway" in opening
+    with pytest.raises(ops.OpsError, match="only a needs-attention POC"):
+        ops.rebuild_poc(repo, "c1", "again")
 
 
 def test_the_same_call_three_times_ends_the_build(repo) -> None:
