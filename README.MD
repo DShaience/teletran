@@ -34,6 +34,20 @@ The loop, run by specialist agents:
    and keep the outcome (pass, fail or inconclusive) as durable memory,
    independent of the experimental code.
 
+```mermaid
+flowchart LR
+    C["Collect"] --> R["Review"] --> S["Select"] --> P["Plan"] --> B
+    subgraph sandbox["Docker sandbox"]
+        B["Build"]
+    end
+    B --> E["Evaluate"]
+    E -->|retry| B
+    E --> rep[("Report + ledger")]
+```
+
+The full architecture diagram, with the agents, the approvals and where each
+output lands, is in the [package README](teletran/README.md).
+
 ## Local-first
 
 The agents run on a local model served by [llama.cpp](https://github.com/ggml-org/llama.cpp)
