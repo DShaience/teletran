@@ -71,40 +71,28 @@ def _query_text_length(phrases: list[str], negatives: list[str]) -> int:
 
 
 def search_tiers(min_stars: int, recency_days: int, cutoff: str) -> list[tuple[str, str]]:
-    """Progressively relaxed searches, to be tried until one finds something.
+    """The searches to try, strict first, until one finds something.
 
-    "Created recently *and* already noticed" is the right first guess for a busy field and
-    a starvation filter for a narrow one: a chromosome-imaging tool published last month
-    will never have 25 stars. The trial's zero-candidate run was this, not the operator
-    bug -- for its domain tags the strict tier returns 0 while dropping the star floor
-    returns 5 on-topic repos. Rather than lowering the bar for every product, drop it only
-    when the strict search comes back empty, and say which tier answered: "newer and less
-    established than usual" is something the human scoring them should know.
+    The traction floor is never dropped. It once was, for a narrow field where nothing
+    new had 25 stars, and the first live run showed the cost: three of the top five
+    were zero-star repos (a portfolio piece, a Kaggle archive "not runnable by third
+    parties", a one-day code dump) that the Reviewer ranked on their one-line
+    descriptions. A repo with no traction that matters usually arrives through its
+    paper, from a literature source, so a thin GitHub week should return a short list,
+    not a weaker one. What widens instead is the time window: established projects
+    with real use that were active recently.
     """
-    first = (
-        f"{SEARCH_SCOPE} created:>{cutoff} stars:>={min_stars}"
-        if min_stars
-        else f"{SEARCH_SCOPE} created:>{cutoff}"
-    )
-    tiers = [(first, "")]
-    if min_stars:
-        tiers.append(
-            (
-                f"{SEARCH_SCOPE} created:>{cutoff}",
-                f"No repo created in the last {recency_days} days had {min_stars}+ stars, "
-                "so the traction floor was dropped for this run: these results are newer "
-                "and less established than usual.",
-            )
-        )
-    tiers.append(
+    floor = f" stars:>={min_stars}" if min_stars else ""
+    return [
+        (f"{SEARCH_SCOPE} created:>{cutoff}{floor}", ""),
         (
-            f"{SEARCH_SCOPE} pushed:>{cutoff}",
-            f"Nothing matching was created in the last {recency_days} days, so this run "
-            "fell back to repos merely *updated* in that window: they may be long-standing "
-            "projects rather than new developments.",
-        )
-    )
-    return tiers
+            f"{SEARCH_SCOPE} pushed:>{cutoff}{floor}",
+            f"Nothing matching was created in the last {recency_days} days"
+            + (f" with {min_stars}+ stars" if min_stars else "")
+            + ", so this run fell back to established repos merely *updated* in that "
+            "window: they may be long-standing projects rather than new developments.",
+        ),
+    ]
 
 
 class GitHubSource:
@@ -120,10 +108,13 @@ class GitHubSource:
 
         headers = {"Accept": "application/vnd.github+json"}
         source_config = config.sources.get(self.name)
-        if source_config and source_config.token_env:
-            token = os.environ.get(source_config.token_env)
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
+        # Default to GITHUB_TOKEN, as OpenAlex defaults to OPENALEX_API_KEY: before this,
+        # a loaded token was ignored unless the config named it, and runs went
+        # unauthenticated at a third of the search rate.
+        token_env = (source_config.token_env if source_config else None) or "GITHUB_TOKEN"
+        token = os.environ.get(token_env, "").strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
 
         min_stars = MIN_STARS
         recency_days = RECENCY_WINDOW_DAYS
@@ -154,7 +145,7 @@ class GitHubSource:
             if payload.get("items"):
                 if relaxation:
                     self.warnings.append(relaxation)
-                    used_note = "found only after relaxing the search"
+                    used_note = "found only by widening the search to recently updated repos"
                 break
 
         if payload.get("incomplete_results"):

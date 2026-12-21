@@ -95,13 +95,6 @@ CREDENTIALS: tuple[CredentialInfo, ...] = (
         "raises GitHub search from 10 to 30 requests/min. Reading issues from a PRIVATE "
         "repo needs the full 'repo' scope -- 'public_repo' is not enough",
     ),
-    CredentialInfo(
-        "TELETRAN_CONTACT_EMAIL",
-        "not a secret: a contact address puts you in the polite pool of OpenAlex, "
-        "Crossref and NCBI -- higher limits, and a warning email before any block. It is "
-        "sent to those services in the clear",
-        secret=False,
-    ),
 )
 
 

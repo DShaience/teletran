@@ -1,184 +1,199 @@
 # teletran
 
-The Teletran package: a stateful [MCP](https://modelcontextprotocol.io) server
-plus a model-free scheduled Collector. It never calls an AI model itself --
-the reasoning (scoring candidates, judging outcomes, writing code) is done by
-whatever MCP-capable agent you already run (Claude Code, etc.) against your
-own subscription. See [`../MultiPOCAgent.prd`](../MultiPOCAgent.prd) for the
-full design and [`../ImplementationPlan.prd`](../ImplementationPlan.prd) for
-how it's built.
+Teletran watches the field around your product (papers, repos, discussions),
+decides which new ideas are worth trying, and tries them: it plans a small
+experiment (a POC), builds it in a sandbox on its own branch, runs the checks the
+plan fixed in advance, and writes up what happened. It runs unattended, on a local
+model, as a multi-agent system.
+
+```
+Collector ─► Reviewer ─► Investigator ⇄ Critic ─► Selector ─► Planner ─► Builder ⇄ Evaluator ─► report.md
+(no model)   (scores)    (checks claims)          (code)      (plan)     (sandbox)  (verdict)
+```
+
+- **The Collector** searches the configured sources. It uses no model.
+- **The Reviewer** dismisses or scores each new candidate against your Product
+  Brief, on a fixed 1-5 rubric. Every reference a score cites is checked.
+- **The Investigator and the Critic** check the top of the ranking: the
+  Investigator verifies claims, the Critic objects, and the Reviewer re-scores
+  what was challenged.
+- **The Selector** is plain code: it takes the best-ranked candidates that clear
+  `autonomy.build_threshold`, within the POC slots.
+- **The Planner** writes the plan, including success checks as shell commands.
+  Teletran refuses a check that can't fail.
+- **The Builder** implements the plan in a Docker sandbox with no network, on a
+  `poc/<id>-<slug>` branch in its own worktree.
+- **The Evaluator** runs the plan's checks exactly as written and judges the real
+  output and the diff. It can send the POC back to the Builder with feedback, or
+  record the outcome: `completed-pass`, `completed-fail`, `inconclusive` or
+  `killed-early`.
+
+Everything Teletran learns lands in `poc-results/` on your base branch; the code
+lives on the POC branches. Deleting every `poc/*` branch loses no knowledge.
+
+## What it needs
+
+- **Python 3.10+**.
+- **A local model behind an OpenAI-compatible endpoint**: llama.cpp by default,
+  with structured output and tool calling. Configured under `llm:` in
+  `poc-mas.yaml`.
+- **Docker**, for the Builder's sandbox. Without it, `teletran run` still collects,
+  reviews, selects and plans, and skips building.
+- **Git** in the repo you watch. Without it, a POC gets a plain directory copy
+  instead of a branch.
 
 ## Install
 
-Not yet published to PyPI. In the virtualenv for the repo you want Teletran
-to watch (requires Python 3.10+):
-
-**From a local checkout of this repo** -- the reliable path, and the one to
-use unless you know you have GitHub access to this repo:
+Not yet published to PyPI. In the virtualenv for the repo you want Teletran to
+watch:
 
 ```
 pip install "E:\development\teletran\teletran"
 ```
 
-(Point that at wherever your Teletran checkout lives; it's the directory
-containing `pyproject.toml`.)
-
-**From GitHub** -- only works if you can authenticate to the repo, which is
-**private today**, so an unauthenticated `pip install` from it will fail:
+Point that at wherever your Teletran checkout lives: it's the directory containing
+`pyproject.toml`. From GitHub (the repo is private, so this needs access):
 
 ```
 pip install "git+https://github.com/DShaience/teletran.git@main#subdirectory=teletran"
 ```
 
-Replace `@main` with a specific branch, tag, or commit to pin a version.
-`#subdirectory=teletran` is required because the package lives in a
-subdirectory of the repo, not at its root.
-
-Either way, this installs a `teletran` command on your `PATH` inside that
-virtualenv. The source location above has nothing to do with which repo
-Teletran operates on -- that's always whatever `--path` you pass it (default:
-the current directory), so one install can be pointed at any number of repos.
-
-For working on Teletran itself (editable install, with test deps):
-
-```
-pip install -e ".[dev]"
-```
+Either way you get a `teletran` command. Which repo it works on is always the
+`--path` you pass it (default: the current directory), so one install can watch
+several repos. For working on Teletran itself: `pip install -e ".[dev]"`.
 
 ## Quickstart
 
 ```
 cd /path/to/the/repo/you/want/teletran/to/watch
-pip install "/path/to/your/teletran/checkout/teletran"
-teletran init --path . --product-name "My Product"
-# edit poc-mas.yaml: at least set domain_tags
-teletran configure                 # optional: store API keys once per machine
-teletran collect --path .          # populate the ledger once, manually
-teletran serve --path .            # then point your MCP-capable agent at this
+teletran init --product-name "My Product"
+teletran llm check                 # is the model there, and does it work?
+teletran brief draft               # the Profiler reads the repo and interviews you
+teletran brief approve             # once the draft says what your product is
+teletran run                       # one full cycle; schedule this
+teletran status                    # what happened
 ```
 
-## Set up a repo
+## The cycle
+
+`teletran run` is one unattended cycle, and it's what a scheduler should call:
+
+1. **Collect** new candidates from every configured source.
+2. **Review** every pending candidate, and re-score any whose score is stale
+   because the brief changed.
+3. **Challenge** the top of the ranking (`review.critic_top_n`, default 5).
+4. **Select** what to build (`autonomy.max_builds_per_cycle`, default 1), if a POC
+   slot is free (`autonomy.max_active_pocs`, default 2).
+5. **Plan** each greenlit candidate.
+6. **Build and evaluate** every POC that is planned, interrupted, or waiting on a
+   decided approval, and build again what the Evaluator sends back (up to
+   `autonomy.max_eval_rounds`, default 2).
+7. **Commit** the ledger on the base branch.
+
+A run that stops halfway (a crash, a reboot, the model going away) resumes on the
+next run: every Builder step is checkpointed. `teletran build` runs only step 6.
+
+## What stays with you
+
+**The Product Brief.** Nothing is scored until you approve one. `teletran brief
+draft` runs the Profiler: it reads the repo, asks you about what the repo leaves
+unclear (`brief.interview`: `adaptive`, `always` or `off`), and drafts what your
+product does, how, where it's heading and what limits it. Away from a terminal?
+`--questions-only` writes its questions to a file; answer them and run again with
+`--answers that-file`. `teletran brief approve` writes the brief's search terms
+into `poc-mas.yaml`. Approving a revised brief makes every earlier score stale, and
+the next run re-scores them.
+
+**Anything that reaches outside the sandbox**, except what's routine:
+
+- Packages from PyPI install without asking, after a check that refuses a name
+  that doesn't exist or is newer than `sandbox.min_package_age_days` (models
+  invent plausible package names, and attackers register them).
+- Downloads from `sandbox.fetch_domains` (Hugging Face, GitHub, Zenodo, figshare,
+  arXiv) happen without asking.
+- Anything else waits for you:
 
 ```
-teletran init --path . --product-name "My Product"
+teletran approvals                     # what's waiting
+teletran approve <id> --note "..."     # the next run performs it and resumes the POC
+teletran deny <id> --reason "..."      # the next run resumes the POC with your reason
 ```
 
-This scaffolds `poc-mas.yaml` (the product config), `poc-results/` (the
-durable ledger and outcome reports -- kept separate from any POC's code so
-discarding a POC's branch never loses what was learned from it), and adds a
-`.gitkeep` under the ledger directory. It also adds `.env` to the repo's
-`.gitignore` and writes a `.env.example`, so credentials have an obvious home
-that git won't pick up.
+**Vetoes and overrides:**
 
-Edit `poc-mas.yaml` to add at least `domain_tags` (what the Collector
-searches for) and, if you want the `repo_issues` source, a
-`sources.repo_issues.repo: owner/name` entry.
+```
+teletran greenlight <id>               # build this, whatever the Selector would pick
+teletran reject <id> --reason "..." [--days N]   # never, or not for N days
+teletran abandon <id> --reason "..."   # stop a live POC; its branch is kept
+teletran rebuild <id> --note "..."     # one fresh Builder round for a needs-attention POC
+teletran revisit <id> --note "..."     # build a finished POC's plan again, from the base branch
+teletran replan <id> --reason "..."    # a revised plan for a POC that hasn't started building
+teletran pause / teletran resume       # the kill switch: runs stop after review
+```
+
+## Reading the results
+
+- **`teletran status`** shows the brief, the ledger by status, the ranked table,
+  and each live POC and its round.
+- **`poc-results/<id>/report.md`** is the outcome. It lists:
+  - each check's command, exit code and output;
+  - any check the Evaluator judged weakened, and why;
+  - the kill criteria, and every earlier round's feedback;
+  - the budget used, the branch, and the package versions.
+- **The POC branch** holds the code, one commit per Builder step. Read its diff
+  before promoting anything: the Builder writes the code its checks run, so a
+  check can pass without the idea working. The Evaluator looks for that, but
+  can't rule it out.
+- **`teletran trace <run-id>`** (or `last`) shows every model call, tool call and
+  refusal in a run, in order; `--full` includes the prompts. Traces live in
+  `poc-results/traces/` and are never committed.
+
+## Safety
+
+- **The sandbox:**
+  - no network;
+  - a read-only root, with all capabilities dropped and no privilege escalation;
+  - memory, CPU and process limits, and a time limit on every command;
+  - only the POC's worktree is writable.
+- **Installs and downloads** happen outside the sandbox, in a container that has
+  the network and sees no repo code. The sandbox sees both only read-only.
+- **Git runs on your machine**, so the POC's `.git` is read-only in the sandbox,
+  checked before every commit, and commits run with hooks off.
+- **Secrets:** `poc-mas.yaml` names environment variables and never holds values.
+  Teletran prints only the names it loaded.
 
 ## Credentials
 
-**Teletran needs no API keys at all.** Every source works unauthenticated, and
-the reasoning half runs on the agent subscription you already pay for. A
-credential only ever buys headroom, or access to something private:
+**Teletran needs no API keys.** Every source works without one, except OpenAlex. A
+credential only buys headroom, or access to something private:
 
 | Source | Without a key | With one |
 |---|---|---|
 | GitHub repos | Works — 10 searches/min | 30 searches/min |
-| arXiv | Works | No key exists |
-| Hacker News | Works | No key exists |
-| Europe PMC | Works | No key exists |
+| arXiv, Hacker News, Europe PMC | Works | No key exists |
 | Semantic Scholar | Works | Keys are no longer issued to third-party apps |
 | Your repo's issues | Works for a **public** repo | Required for a **private** one |
 | **OpenAlex** | **Cannot run** | Required — free and self-serve at openalex.org |
 
-OpenAlex is the one source that needs a credential, and the only one worth going
-to get: it matches on *meaning* rather than keywords, which is what a narrow
-research domain needs. Everything else runs out of the box.
-
-When you do use one, `poc-mas.yaml` holds only the *name* of the environment
-variable to read it from (`sources.github.token_env: GITHUB_TOKEN`), never the
-value. The values themselves are yours, not the repo's, so the simplest way to
-set them is once per machine:
+OpenAlex is the one worth getting: it matches on meaning rather than keywords,
+which is what a narrow research domain needs.
 
 ```
 teletran configure          # prompts, hiding what you type
 teletran configure --show   # what's set, where it came from, what's missing
 ```
 
-That writes to a per-user file (`%APPDATA%	eletran` on Windows,
-`~/.config/teletran` elsewhere), so one key serves every repo you watch and
-rotating it is one edit rather than three. Nothing is echoed, so a key never
-lands in shell history or a terminal buffer.
+That writes to a per-user file (`%APPDATA%\teletran` on Windows,
+`~/.config/teletran` elsewhere). Credentials resolve from a real environment
+variable first, then `<repo>/.env`, then the user file. A private repo's issues
+need a token with the full `repo` scope; GitHub answers 404 rather than 403 for a
+repo it can't see.
 
-Credentials resolve in three layers, strongest first:
+## Where Teletran looks
 
-1. **A real environment variable** — CI and one-off overrides always win.
-2. **`<repo>/.env`** — for when *this* repo genuinely needs a different token.
-3. **The user config** — the normal home for a personal key.
-
-Teletran only ever prints the *names* it loaded and which layer they came from,
-never the values.
-
-Two details that cost people time:
-
-- A **private** repo's issues need a token with the full `repo` scope.
-  `public_repo` is not enough, and GitHub answers 404 rather than 403 for a repo
-  it can't see — so the failure looks like a missing repo, not a permissions
-  problem.
-- `TELETRAN_CONTACT_EMAIL` isn't a secret. Several scholarly APIs put requests
-  carrying a contact address in a "polite pool": higher limits, and a warning
-  email before any block. The cost is that the address appears in their logs.
-
-## Run the Collector
-
-```
-teletran collect --path .
-```
-
-Fetches from every configured source -- GitHub, arXiv, your repo's issues,
-Hacker News, Europe PMC, OpenAlex and Semantic Scholar -- then
-dedupes mechanically against the ledger; logs every run to
-`poc-results/collector.log` (including per-source failures, which don't abort
-the cycle, and warnings from a source that degraded without failing -- a
-server-side search timeout, say, where you saw only part of the field). This is what you'd put on a cron job / scheduled task / CI
-schedule -- it needs no AI credentials at all.
-
-Every run ends with a table of every source Teletran knows about, marked ready
-(`+`), disabled (`-`), or unconfigured (`?`), so you can see what *wasn't*
-searched as easily as what was:
-
-```
-Sources:
-  + europepmc: biomedical literature: PubMed, PMC, bioRxiv and medRxiv
-  - web: disabled in poc-mas.yaml -- Hacker News discussion
-  ? openalex: no OPENALEX_API_KEY set -- the strongest source for a narrow
-    research domain, where keyword search returns only generic work
-```
-
-## Stopping and tidying up
-
-Abandoning a POC mid-flight is the expected outcome of a cheap experiment, not a
-failure, so it's a first-class action:
-
-```
-abandon_poc(candidate_id, reason)
-```
-
-It removes the worktree and **keeps the branch** — the code may be worth
-something later and a branch costs nothing. It refuses if the worktree holds
-uncommitted changes, naming them, since that work exists nowhere else; commit
-them onto the branch that survives, or pass `discard_uncommitted` to throw them
-away. Re-greenlighting afterwards reattaches to the same branch.
-
-Triage decisions (scoring, dismissing, greenlighting, rejecting) write to disk
-but are not commit points, so call `commit_ledger` once at the end of a pass.
-Without a scheduled Collector, decisions otherwise sit uncommitted until someone
-switches branches and wonders what these changes are.
-
-## Choosing venues
-
-Where Teletran looks decides what it can find. A product whose field publishes in
-journals sees little from GitHub and Hacker News; a developer-tooling product is
-the reverse. Tune per source in `poc-mas.yaml`:
+`teletran collect` runs the Collector alone. Every run ends with a table of every
+source, marked ready (`+`), disabled (`-`) or unconfigured (`?`), so you can see
+what *wasn't* searched. Tune each source in `poc-mas.yaml`:
 
 ```yaml
 sources:
@@ -189,143 +204,36 @@ sources:
     recency_days: 365
   europepmc:
     max_results: 10       # the first run backfills a whole window
-  github:
-    min_summary_chars: 1  # a repo with no description can't be scored
 ```
 
-Every run reports how many candidates arrived with no description at all.
-Dropping them is opt-in and per source on purpose: a bare repo name can't be
-scored, while a paper's title still carries meaning when its abstract is missing
-— and OpenAlex has no abstract for roughly half its recent records.
-
-`min_stars` deserves a note. GitHub's default asks for repos created recently
-*and* already carrying 25 stars, which is right for a busy field and starves a
-narrow one -- a chromosome-imaging tool published last month will never qualify.
-Rather than lowering the bar for everyone, the source retries progressively
-looser searches when the strict one comes back empty, and says which tier
-answered. Set `min_stars: 0` to skip the strict tier entirely.
-
-## One work, one candidate
-
-Four paper venues can return the same work, so candidates carry normalised
-identifiers — DOI, arXiv id, PMID — and dedup matches on a shared one before
-falling back to the title. Matching is exact after normalisation, never
-similarity: a wrong merge is unrecoverable in a way a missed one isn't.
-
-A merge folds rather than discards. The entry id never changes (it's a filename,
-a worktree path and part of a branch name), nor does the title (it's the fallback
-dedup key). Only two things improve: an empty summary takes a later venue's
-abstract, and the source URL upgrades to a DOI link. The other venue's sighting is
-kept in `also_seen`, and `canonical` names the work independently of which venue
-found it first.
-
-For entries collected before this existed:
-
-```
-teletran reindex --path . --dry-run   # what would change
-teletran reindex --path .             # fill them in
-```
-
-It works offline — every entry id encodes an identifier, and a stored URL is
-often the DOI itself — and `collect` offers it only when it would actually change
-something. Entries that already share an identifier are reported, never merged:
-collapsing two existing entries would delete one, along with any score history or
-POC attached to it.
-
-## Connect an agent
-
-```
-teletran serve --path .
-```
-
-Runs the MCP server over stdio (local only -- see PRD §18). Point an
-MCP-capable agent (e.g. Claude Code) at this command to drive the actual
-loop: it reads `poc-mas://candidates/pending`, `poc-mas://ledger`,
-`poc-mas://rubric`, and `poc-mas://config`/`context-docs` to reason, then
-calls `submit_score`, `dismiss`, `greenlight`, `reject`,
-`start_build_checkpoint`, `report_outcome`, `abandon_poc` and `commit_ledger` to
-record what it decided and did. Candidates scored below `relevance_threshold` go to `poc-mas://watch-list`
-instead of the ranked table. `greenlight` isolates the
-POC in its own git worktree on a `poc/<id>-<slug>` branch (or a directory
-copy if git isn't available) -- either way, the main working tree is never
-disturbed.
-
-Each candidate carries **provenance**: which source found it, the exact query,
-its rank, and that source's own numbers (GitHub's stars, OpenAlex's relevance
-score, whether GitHub had to relax its traction floor). These are kept raw and
-never normalised — a star count and a cosine similarity measure different things
-— and they never affect ranking. They exist so you can see what was mechanically
-found separately from what the agent inferred. Candidates collected before this
-existed say `provenance: unknown` rather than inventing an answer.
-
-**Every reference a score cites is checked.** A repo path that doesn't exist, or
-a URL the server answers 404 for, rejects the score outright. A reference that
-*can't* be checked — no network, or a server refusing unauthenticated requests —
-is recorded as `unverified` rather than rejected, because being offline shouldn't
-teach an agent to cite nothing.
-
-**Scoring is locked until you approve a Product Brief.** The agent first reads
-`poc-mas://repo-profile` (a map of your repo), explores what it points at, asks
-you about anything the repo doesn't make clear (`brief.interview`: `adaptive`,
-`always` or `off`), and submits a draft with `submit_product_brief`. Review it via
-`poc-mas://product-brief`, and tell the agent to approve it once you agree.
-Approval writes the brief's search terms and exclusions into `poc-mas.yaml`
-(keeping your comments) and commits the brief and that change together. If you
-later approve a revised brief, scores made against the earlier one are flagged
-`stale` in the ranked table and watch list, and `poc-mas://repo-profile` reports
-how much the product has changed since the approved brief, so you can tell when a
-refresh is worth it.
-
-**Registering it with Claude Code**, from inside the repo Teletran is
-watching:
-
-```
-claude mcp add teletran -- teletran serve --path .
-```
-
-Or, as a project-level `.mcp.json` (checked into the repo, so anyone opening
-it in Claude Code gets it automatically):
-
-```json
-{
-  "mcpServers": {
-    "teletran": {
-      "command": "teletran",
-      "args": ["serve", "--path", "."]
-    }
-  }
-}
-```
-
-Once connected, just ask the agent to check Teletran's pending candidates and
-work through the ranked list -- it has the resources and tools to do the
-rest.
+The same paper often arrives from several venues. Candidates carry normalised
+identifiers (DOI, arXiv id, PMID), and dedup matches on a shared one before
+falling back to the title. Matching is exact, never fuzzy, because a wrong merge
+can't be undone. For entries collected before identifiers existed,
+`teletran reindex` (with `--dry-run` first) fills them in offline.
 
 ## Config reference (`poc-mas.yaml`)
 
 | Field | Meaning |
 |---|---|
-| `product_name`, `description` | What this install is watching. |
-| `domain_tags` | Search terms for the Collector's GitHub/arXiv/HN sources. |
-| `context_docs` | Paths to PRD/strategy docs the agent reads in full for judgment calls a tag can't carry. |
-| `base_branch` | Where Teletran's own bookkeeping commits land (default `main`). |
-| `rubric_weights` | Per-dimension weights for `submit_score`; default favors impact. |
-| `sources.<name>.token_env` | Env var name holding a credential -- never the credential itself. |
-| `sources.repo_issues.repo` | `owner/name` for the repo-issues source. |
-| `builder_budget_minutes` | Advisory Builder budget (PRD §14) -- flags over-budget, can't force a stop. |
-| `exclusions` | Out-of-bounds areas. The Collector drops candidates whose title or description matches one (whole words, case-insensitive), and excludes them in source queries where the source's search syntax allows. |
-| `relevance_threshold` | Minimum relevance (1-5, default 3) for a scored candidate to enter the ranked table; below it, the candidate goes to the watch list. |
-| `brief.interview` | How the agent interviews you while drafting the Product Brief: `adaptive` (default; only about what the repo leaves unclear), `always`, or `off`. |
+| `product_name`, `description`, `base_branch` | What this install watches, and where its commits land (default `main`). |
+| `domain_tags`, `known_gaps`, `known_constraints`, `exclusions` | Written by approving a brief. `exclusions` drops matching candidates at collection. |
+| `context_docs` | Documents the Profiler reads in full. |
+| `relevance_threshold`, `rubric_weights` | The relevance gate (1-5, default 3) and the rubric's weights. |
+| `sources.<name>` | Per-source tuning, and the *name* of a credential variable. |
+| `llm` | `base_url`, `model`, `api_key_env`, `timeout_seconds`, and per-role `thinking`, `max_tokens`, `max_steps`. |
+| `review` | `critic_rounds`, `critic_top_n`, `drill_down_per_candidate`. |
+| `autonomy` | `enabled`, `build_threshold` (a weighted average, default 3.5), `max_builds_per_cycle`, `max_active_pocs`, `max_eval_rounds`. |
+| `builder_budget_minutes` | The most a plan may budget for one Builder round (default 60). |
+| `sandbox` | `image`, `memory`, `cpus`, `command_timeout_seconds` (checks run under it too), `packages` (`auto` or `ask`), `min_package_age_days`, `fetch_domains`, `max_download_mb`. |
+| `brief.interview` | `adaptive` (default), `always` or `off`. |
 
 ## Status
 
-Phases 0-12 of the implementation plan are complete: data layer, all four
-Collector sources, the MCP server, branch/build/resume machinery, a polish pass
-(schema-version checking, this README), fixes from the first live trial, and
-the Product Brief (repo profile, approval gate, relevance gate, grounded
-scores, staleness and drift), and source hardening (GitHub's operator budget,
-source warnings, `.env` loading), and research sources (Europe PMC, OpenAlex,
-Semantic Scholar, a source registry and per-run source reporting), every source
-retrying rather than losing a cycle to one slow response, and the triage tools
-(`abandon_poc`, `commit_ledger`, thin-candidate reporting), candidate provenance
-with verified citations, credentials stored per user, and identifier-based dedup.
+Revision 2, the multi-agent system, is complete through Phase 13: every role
+above runs on a local model, and the first POCs have been built and evaluated
+end to end. Phase 14, evaluating the agents themselves, waits for enough recorded
+outcomes to measure. Earlier revisions ran as an MCP server driven by an external
+agent; that's gone. The design is in [`MultiPOCAgent.prd`](MultiPOCAgent.prd), and
+the history in [`ImplementationPlan.prd`](ImplementationPlan.prd) and the
+repository's `CHANGELOG.md`.

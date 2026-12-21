@@ -29,10 +29,9 @@ class RepoIssuesSource:
             return []
 
         headers = {"Accept": "application/vnd.github+json"}
-        if source_config and source_config.token_env:
-            token = os.environ.get(source_config.token_env)
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
+        token = os.environ.get(source_config.token_env or "GITHUB_TOKEN", "").strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
 
         params = {"state": "open", "sort": "created", "direction": "desc", "per_page": MAX_RESULTS}
         try:
@@ -47,7 +46,7 @@ class RepoIssuesSource:
             if exc.response is not None and exc.response.status_code == 404:
                 # GitHub answers 404, not 403, for a repo the caller can't see, so an
                 # auth problem reads as a typo. The trial hit this every round.
-                configured = " and no token_env is configured" if not headers.get(
+                configured = " and no GitHub token is loaded" if not headers.get(
                     "Authorization"
                 ) else ""
                 raise RuntimeError(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -54,6 +55,139 @@ class BriefConfig(BaseModel):
     where the repo leaves gaps, always, or never (PRD §8.1)."""
 
 
+AGENT_ROLES = ("profiler", "reviewer", "investigator", "critic", "planner", "builder", "evaluator")
+
+
+class RoleConfig(BaseModel):
+    """Per-role LLM overrides (PRD §17). Anything left unset falls back to LLMConfig."""
+
+    model: Optional[str] = None
+    base_url: Optional[str] = None
+    thinking: Optional[bool] = None
+    """Gemma-style reasoning before the answer. It counts against max_tokens: with too
+    small a budget the model thinks until the limit and returns no answer at all."""
+    max_tokens: Optional[int] = None
+    temperature: Optional[float] = None
+    max_steps: Optional[int] = None
+    """Tool-loop roles only (Profiler, Builder): a hard cap on tool calls per run."""
+
+
+# Defaults per role, chosen from measurements on the reference model (PRD §17): a
+# small scoring call took ~1 s without thinking and ~13 s with it.
+DEFAULT_ROLES: dict[str, dict] = {
+    "profiler": {"thinking": True, "max_tokens": 8000, "max_steps": 30},
+    "reviewer": {"thinking": False, "max_tokens": 2500},
+    "investigator": {"thinking": True, "max_tokens": 6000, "max_steps": 12},
+    # Measured: 6000 ran out mid-reasoning over a ~9k-token ranking.
+    "critic": {"thinking": True, "max_tokens": 16000},
+    "planner": {"thinking": True, "max_tokens": 6000, "max_steps": 10},
+    "builder": {"thinking": True, "max_tokens": 8000, "max_steps": 40},
+    "evaluator": {"thinking": True, "max_tokens": 8000},
+}
+
+
+@dataclass(frozen=True)
+class ResolvedRole:
+    role: str
+    model: str
+    base_url: str
+    thinking: bool
+    max_tokens: int
+    temperature: Optional[float]
+    max_steps: Optional[int]
+
+
+class LLMConfig(BaseModel):
+    """The OpenAI-compatible endpoint every agent calls (PRD §17)."""
+
+    base_url: str = "http://localhost:8080/v1"
+    api_key_env: Optional[str] = None
+    """Name of the environment variable holding a key, never the key itself. llama.cpp
+    needs none."""
+    model: str = "teletran-gemma26"
+    timeout_seconds: float = 300.0
+    thinking_control: Literal["chat_template_kwargs", "none"] = "chat_template_kwargs"
+    """How the per-role thinking flag is sent. llama.cpp reads chat_template_kwargs;
+    set "none" for a hosted API that rejects unknown request fields."""
+    roles: dict[str, RoleConfig] = Field(default_factory=dict)
+
+    def for_role(self, role: str) -> ResolvedRole:
+        defaults = DEFAULT_ROLES.get(role, {})
+        override = self.roles.get(role, RoleConfig())
+
+        def pick(name: str, fallback=None):
+            value = getattr(override, name)
+            return value if value is not None else defaults.get(name, fallback)
+
+        return ResolvedRole(
+            role=role,
+            model=override.model or self.model,
+            base_url=(override.base_url or self.base_url).rstrip("/"),
+            thinking=bool(pick("thinking", False)),
+            max_tokens=int(pick("max_tokens", 2000)),
+            temperature=pick("temperature"),
+            max_steps=pick("max_steps"),
+        )
+
+
+DEFAULT_FETCH_DOMAINS = [
+    # Hosts whose request logs an attacker can't read: a URL is an outbound message,
+    # and a steered model could hide repo contents in one (PRD §14.3).
+    "huggingface.co", "hf.co",  # hf.co: Hugging Face's CDN, where its file links redirect
+    "github.com", "objects.githubusercontent.com", "raw.githubusercontent.com",
+    "zenodo.org", "figshare.com", "arxiv.org",
+]
+
+
+class SandboxConfig(BaseModel):
+    """The Builder's container and the repo-blind install container (PRD §14)."""
+
+    image: str = "python:3.12-slim"
+    memory: str = "4g"
+    cpus: float = 2.0
+    pids: int = 256
+    command_timeout_seconds: int = Field(300, ge=5)
+    install_timeout_seconds: int = Field(1800, ge=60)
+    packages: Literal["auto", "ask"] = "auto"
+    """auto: PyPI packages install without asking, after the existence and age check."""
+    min_package_age_days: int = Field(30, ge=0)
+    """Refuse a package whose first release is newer than this: slopsquatting."""
+    pip_extra_index_urls: list[str] = Field(default_factory=lambda: ["https://download.pytorch.org/whl/cpu"])
+    """The sandbox has no GPU; without the CPU index, torch pulls ~3 GB of CUDA wheels."""
+    fetch_domains: list[str] = Field(default_factory=lambda: list(DEFAULT_FETCH_DOMAINS))
+    max_download_mb: int = Field(2048, ge=1)
+    output_chars: int = Field(6000, ge=500)
+    """How much of a command's output the Builder is shown: the head and the tail."""
+
+
+class ReviewConfig(BaseModel):
+    """The Investigator and Critic stage after scoring (PRD §9.3)."""
+
+    critic_rounds: int = Field(1, ge=0, le=5)
+    """Critic <-> Investigator rounds. A round with no significant objection and no
+    evidence request ends the loop early. 0 turns the stage off."""
+    critic_top_n: int = Field(5, ge=1, le=20)
+    """How much of the ranking is investigated and challenged."""
+    drill_down_per_candidate: int = Field(3, ge=0, le=5)
+
+
+class AutonomyConfig(BaseModel):
+    """What Teletran may build without asking (PRD §8). Selection is code, not a model
+    decision; these caps are what stops a generous Reviewer becoming a build queue."""
+
+    enabled: bool = True
+    """The kill switch: false makes `teletran run` stop after review. `teletran pause`
+    sets it."""
+    build_threshold: float = Field(3.5, ge=SCORE_MIN, le=SCORE_MAX)
+    """Minimum weighted *average* on the 1-5 scale (weighted_total / sum of weights),
+    so it means the same thing whatever the weights are."""
+    max_builds_per_cycle: int = Field(1, ge=0)
+    max_active_pocs: int = Field(2, ge=0)
+    """Counts every live POC: greenlit, planned, in progress, awaiting approval, and
+    needs-attention, so failures that nobody looks at stop new builds."""
+    max_eval_rounds: int = Field(2, ge=0)
+
+
 class ProductConfig(BaseModel):
     """The structured half of product config; context_docs carries the narrative half (PRD §12.1)."""
 
@@ -61,7 +195,6 @@ class ProductConfig(BaseModel):
     product_name: str
     description: str = ""
     domain_tags: list[str] = Field(default_factory=list)
-    tech_stack: list[str] = Field(default_factory=list)
     repo_location: str = "."
     base_branch: str = "main"
     known_constraints: list[str] = Field(default_factory=list)
@@ -72,15 +205,18 @@ class ProductConfig(BaseModel):
         default_factory=lambda: dict(DEFAULT_RUBRIC_WEIGHTS)
     )
     sources: dict[str, SourceConfig] = Field(default_factory=dict)
-    reviewers: list[str] = Field(default_factory=list)
     builder_budget_minutes: int = 60
-    """Advisory, checkpoint-gated budget (PRD §14) -- Teletran can't stop a runaway
-    session, only flag it over-budget in the ledger once this is exceeded."""
+    """The most a plan may budget. The orchestrator enforces the plan's own budget,
+    counting the Builder's working time, not time spent waiting for an approval."""
     relevance_threshold: float = Field(3.0, ge=SCORE_MIN, le=SCORE_MAX)
     """Minimum relevance for a scored candidate to enter the ranked table; below it the
     candidate goes to the watch list (PRD §9). A weighted sum alone lets high
     feasibility carry an irrelevant candidate up the table."""
     brief: BriefConfig = Field(default_factory=BriefConfig)
+    review: ReviewConfig = Field(default_factory=ReviewConfig)
+    autonomy: AutonomyConfig = Field(default_factory=AutonomyConfig)
+    sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
 
 
 def load_config(path: Path) -> ProductConfig:
@@ -119,3 +255,22 @@ def apply_brief_fields(path: Path, values: dict[str, list[str]]) -> dict[str, di
     with path.open("w", encoding="utf-8", newline=newline) as handle:
         round_trip.dump(data, handle)
     return diff
+
+
+def set_autonomy_enabled(path: Path, enabled: bool) -> bool:
+    """`teletran pause` / `resume`: flips autonomy.enabled in poc-mas.yaml in place,
+    leaving comments and every other field as the person wrote them. Returns the
+    previous value."""
+    from ruamel.yaml import YAML
+
+    original = path.read_bytes().decode("utf-8")
+    round_trip = YAML()
+    data = round_trip.load(original) or {}
+    if data.get("autonomy") is None:
+        data["autonomy"] = {}
+    before = bool(data["autonomy"].get("enabled", True))
+    data["autonomy"]["enabled"] = enabled
+    newline = "\r\n" if "\r\n" in original else "\n"
+    with path.open("w", encoding="utf-8", newline=newline) as handle:
+        round_trip.dump(data, handle)
+    return before

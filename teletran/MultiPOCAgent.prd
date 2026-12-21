@@ -1,684 +1,918 @@
 # Teletran — Multi-Agent POC System
 
+> **Revision 2 (2026-11-29).** Teletran was an MCP server that an external agent
+> drove. It is becoming an in-process multi-agent system on a local model. This
+> document describes the target design. Where the code doesn't match yet, the
+> migration plan in [ImplementationPlan.prd](./ImplementationPlan.prd) §3, Phase 13
+> says which phase closes the gap. Revision 1, with the MCP-era reasoning, is in
+> git history; its last commit is `1e11d61`.
+
 ## 1. Summary
 
-Teletran is a multi-agent system (MAS) that watches a product's field for relevant
-developments, proposes and ranks Proof-of-Concept (POC) candidates against that
-product, and — once a human greenlights a candidate — drives an isolated,
-budget-bounded attempt to find "signs of oil": the minimum evidence needed to know
-whether an idea is worth pursuing for real. Every attempt is isolated in its own
-branch; every conclusion (pass, fail, or inconclusive) is preserved as durable,
-queryable memory regardless of what happens to the code.
+Teletran is a multi-agent system (MAS) that watches a product's field for new
+developments, ranks them as Proof-of-Concept (POC) candidates for that product,
+and builds the strongest ones, unattended, as small budgeted experiments that look
+for "signs of oil": the minimum evidence needed to know whether an idea is worth
+pursuing for real. Each attempt runs in its own branch inside a sandbox. Every
+conclusion (pass, fail or inconclusive) is kept as durable memory, whatever
+happens to the code.
 
-Teletran is a **framework**, not a single-product tool: the product/field it watches
-is a config, not something baked into the system.
+The reasoning is done by a **local model** served by llama.cpp (or any
+OpenAI-compatible endpoint). Teletran orchestrates specialist agents around a
+model-free core: collection, dedup, the ledger, citation checks, git isolation.
+That core is the same one that shipped through Phase 12.
+
+Teletran is a **framework**, not a single-product tool: the product it watches is
+configuration.
 
 ## 2. Background / Problem Statement
 
-Teams building a product in a fast-moving field (new models, tools, papers,
-competitor moves) struggle to systematically notice which developments are worth a
-real look, and cheap validation ("does this actually work for us") tends to happen
-ad hoc or not at all. Teletran automates the noticing and ranking, keeps a human in
-control of what gets built, and turns "let's find out" into a repeatable,
-low-overhead loop instead of a one-off exercise.
+Teams in a fast-moving field struggle to notice which developments deserve a real
+look, and cheap validation ("does this actually work for us?") happens ad hoc or
+not at all. Teletran automates the noticing, the ranking and the cheap attempt,
+and keeps a record of what was learned.
+
+**Why revision 2.** Revision 1 delegated all reasoning to whatever agent the user
+had open, over MCP. Four trial rounds showed what that costs:
+
+- **Nothing happened unattended.** The Collector ran on a timer, but scoring,
+  building and reporting waited for a human to open a session and steer it.
+  `report_outcome` never ran once in four rounds.
+- **It was hard to debug.** The prompts, the reasoning and the tool-call order
+  all lived inside a third-party client's session. When a score looked wrong,
+  there was no record of what the agent had read or why it concluded what it did.
+- **Guardrails were advisory.** Teletran had no process control over the agent
+  (revision 1 §14), so budget limits, scope locks and checkpoints depended on the
+  agent's cooperation.
+- **MCP itself** was a moving target, and registering a server reliably across
+  clients cost more trial time than any code defect.
+
+Running the agents in-process fixes all four: Teletran owns the loop, every prompt
+and response is recorded, and the Builder runs in a sandbox Teletran controls.
 
 ## 3. Goals
 
-- Continuously surface developments relevant to a specific product/field.
-- Ground every recommendation in an explicit, human-verified understanding of
-  *this* product — why a candidate matters here, and what it would change here.
-- Rank candidates by relevance, impact, feasibility, and time-to-signal, with
-  relevance acting as a gate rather than one term in a sum.
-- Keep a human firmly in control of what gets attempted (gated by default).
-- Run each attempt in isolation, cheaply, with an explicit stop condition.
-- Preserve the outcome — pass, fail, or inconclusive — as durable memory that
-  informs future ranking, independent of whether the underlying code is kept.
-- Avoid locking the system (or the user) into one AI provider/subscription.
+- Continuously surface developments relevant to a specific product.
+- Ground every judgment in an explicit, human-verified understanding of *this*
+  product (the Product Brief, §8.1).
+- Rank candidates by relevance, impact, feasibility and time-to-signal, with
+  relevance as a gate rather than one term in a sum.
+- **Run unattended end to end**: collect, review, plan, build, evaluate, report,
+  bounded by explicit caps rather than a per-candidate human gate (§8).
+- Run each attempt in isolation, cheaply, with an explicit stop condition that
+  Teletran **enforces** rather than requests (§14).
+- Preserve every outcome as durable memory, independent of the code.
+- **Make every agent decision inspectable after the fact**: what it was shown,
+  what it reasoned, what it returned, what it did (§18).
+- Run on local hardware with no paid API required. The LLM backend is an
+  OpenAI-compatible endpoint, so a hosted model can be swapped in per role.
 
 ## 4. Non-Goals (v1)
 
-- Teletran does not deploy anything to production or ship features. A POC proving
-  "signs of oil" is a research result; promoting it to real work is a separate,
-  human-owned decision (no auto-merge, ever).
-- Teletran does not manage a portfolio of multiple products from one install (v1
-  is one product/repo per install — see §11).
-- Teletran does not implement its own sandboxed code-execution environment — it
-  delegates actual building to whatever coding agent/tooling the user already runs.
-- Teletran does not push notifications out-of-band in v1 (see §10).
+- Teletran never deploys, ships or merges. A POC that shows signs of oil is a
+  research result; promoting it is a human decision (no auto-merge, ever).
+- One product per install (§11).
+- No multi-model ensembles, fine-tuning, or model hosting. Teletran calls an
+  endpoint; serving the model is the user's job.
+- No out-of-band notifications in v1 (§10).
+- No free-form agent conversation. Agents don't talk to each other; they read and
+  write the ledger, and code decides what runs next (§5).
 
 ## 5. Architecture Overview
 
-Teletran is **not** an agent that calls an LLM API internally. It is a stateful
-**MCP server + a model-free scheduled collector**. The actual reasoning — judging
-relevance, scoring candidates, writing code, deciding what happened — is performed
-by whatever agent the user already runs against their own subscription (Claude
-Code, Claude.ai, ChatGPT/Codex, or any other MCP-capable agent). Teletran supplies
-structure, memory, and workflow; the user's own agent supplies intelligence.
+**Pattern: a code-driven state machine over a shared record, with specialist
+agents.** The ledger is the shared record. Each candidate's `status` is its
+position in the state machine. A LangGraph graph routes work between agents with
+plain conditional edges. Each agent reads a narrow slice of the record, does one
+job with a small set of tools and a constrained output schema, and writes its
+result back through the same validated operations layer (the "ops") that every
+other write uses.
+
+Rejected alternatives, recorded so they aren't re-litigated:
+
+- **Group chat** (agents conversing freely until done): small local models drift
+  and echo each other in shared conversations, and the result is the hardest of
+  the three patterns to debug.
+- **LLM supervisor** (a model choosing which agent runs next): every routing
+  decision becomes another place for a small model to be wrong, and the routing
+  here is fully determined by `status` anyway.
 
 ```
- ┌─────────────────────────┐        schedule (cron / Task        ┌──────────────────────┐
- │  Collector (model-free)  │◄────── Scheduler / GitHub Action) ──│  External scheduler   │
- │  arXiv / GitHub / web /  │                                     │  (user's own infra)   │
- │  repo issues → dedup     │                                     └──────────────────────┘
- └────────────┬─────────────┘
-              │ writes
-              ▼
- ┌─────────────────────────────────────────────────────────────────────────────┐
- │                          Teletran MCP Server + Store                        │
- │  resources: config, context-docs, repo-profile, product-brief, rubric,      │
- │             pending candidates, ranked-table, watch-list, ledger, poc/{id}  │
- │  tools: submit_product_brief, approve_product_brief, submit_score,          │
- │         dismiss, greenlight, reject, start_build_checkpoint,                │
- │         report_outcome, run_collector                                       │
- │  store: poc-mas.yaml (config) · ledger · poc-results/ (durable memory)      │
- └────────────┬────────────────────────────────────────────────────────────────┘
-              │ MCP (tools + resources)
-              ▼
- ┌─────────────────────────────────────────────────────────────────────────────┐
- │            The user's own agent/subscription ("the brain")                  │
- │   Claude Code · Claude.ai · ChatGPT/Codex · any MCP-capable agent            │
- │   reads resources → reasons → calls tools to score / greenlight / build /   │
- │   report, using its own native coding & git tools for the Builder role      │
- └─────────────────────────────────────────────────────────────────────────────┘
+                 ┌───────────────────────── poc-mas.yaml ─────────────────────────┐
+                 │  product · brief fields · rubric · sources · llm · autonomy ·   │
+                 │  sandbox                                                        │
+                 └────────────────────────────────────────────────────────────────┘
+  teletran run (cron / Task Scheduler / by hand)
+        │
+        ▼
+ ┌──────────────────────────── Orchestrator (LangGraph) ─────────────────────────────┐
+ │                                                                                    │
+ │  Scout ──► Reviewer ──► select (code) ──► Planner ──► Builder ⇄ Evaluator ──► report │
+ │  (collect)  per pending   caps, ranking    per POC     sandboxed    ≤ N rounds        │
+ │                                                                                    │
+ │  checkpointer: poc-results/.state/checkpoints.sqlite   (execution state only)       │
+ └───────┬───────────────────────────┬────────────────────────────┬────────────────────┘
+         │ ops (validated writes)     │ LLM client                  │ sandbox runner
+         ▼                            ▼                             ▼
+ ┌──────────────────┐     ┌──────────────────────────┐    ┌────────────────────────────┐
+ │ Ledger & store    │     │ OpenAI-compatible endpoint│    │ Docker: --network none,      │
+ │ poc-results/      │     │ (llama.cpp by default)    │    │ read-only root, only the     │
+ │ (domain record,   │     │ every call → trace JSONL  │    │ POC worktree mounted         │
+ │  committed)       │     └──────────────────────────┘    └────────────────────────────┘
+ └──────────────────┘
 ```
 
-This resolves the "which provider" question by not needing one: no backend
-adapter to build or maintain per provider, no API key held by Teletran itself.
-The only assumption is that the user's agent of choice speaks MCP — true for
-Claude today; coverage on the OpenAI side is improving but should be treated as
-a stated assumption/risk, not a guarantee.
+**Two kinds of state, two owners.** This split is the load-bearing decision of
+revision 2:
+
+| | What it is | Owner |
+|---|---|---|
+| **Ledger** (`poc-results/`) | The product's output: candidates, scores, plans, outcomes, briefs. Human-readable, committed to git, outlives any branch | Teletran's ops layer |
+| **Execution state** | Where a running graph is: which node, which tool loop step, what's waiting on approval | LangGraph's checkpointer, gitignored |
+
+Graph state carries ids and in-flight work only. Anything a person would want to
+read later is written to the ledger by a node, through the ops layer. LangGraph
+never becomes a second source of truth for what was learned.
+
+**One model, many roles.** The reference hardware (one 16 GB GPU, llama.cpp with
+one slot) runs one agent at a time. "Multi-agent" means distinct roles with their
+own prompts, schemas, tools and context, not concurrent processes. Agents never
+share a conversation; each call gets a fresh context assembled from the ledger
+with only what that role needs. That matters more than anything else for getting
+reliable work from a small model. Per-role model selection (§17) lets a
+stronger or hosted model take one role, typically the Builder, without changing
+the design.
 
 ## 6. Agent Roles
 
-| Role | Who performs it | Reasoning required? |
-|---|---|---|
-| **Profiler** | The user's driving agent, via `submit_product_brief` — reads `poc-mas://repo-profile`, the repo itself, and (where the repo leaves gaps) the human | Yes |
-| **Collector** | Teletran's own scheduled job | No — mechanical fetch + dedup only |
-| **Analyst** (score/rank) | The user's driving agent, via `submit_score` / `dismiss`, grounded in the approved Product Brief | Yes |
-| **Gatekeeper** | The human, via the driving agent — approves the Product Brief, then greenlights or rejects | Yes (human judgment) |
-| **Builder** | The user's driving agent, using its own coding/git tools | Yes |
-| **Reporter** | The user's driving agent, via `report_outcome` | Yes (summarizing) |
+| Agent | Job | LLM? | Inputs | Writes (via ops) | Pattern |
+|---|---|---|---|---|---|
+| **Profiler** | Draft the Product Brief | Yes, thinking on | Repo profile, files it opens, interview answers | `submit_product_brief` | Tool loop (read-only repo tools + `ask_human`) |
+| **Scout** | Find candidates | **Mostly no** | Config, brief | Pending ledger entries | The model-free Collector. An optional LLM step turns the brief into extra search queries (§12.8) |
+| **Reviewer** | Triage and score each pending candidate | Yes, thinking off by default | Brief, rubric, one candidate, prior decisions on similar entries | `dismiss` or `submit_score` | One schema-constrained call; one retry with the validation error if ops refuses it |
+| **Investigator** | Check the claims of scored candidates; drill down into what wrappers build on | Yes, thinking on | One scored candidate, its evidence, the Critic's requests | Verified evidence; drill-down candidates (`origin: drill-down`) | Bounded read-only tool loop: `fetch_page`, repo-file reader, search by method name (§9.3) |
+| **Critic** | Challenge the top of the ranking before anything is selected | Yes, thinking on | The top candidates side by side: scores, grounding, evidence, the brief | Objections, each citing a checkable fact; requests for evidence | One schema-constrained call per round; never writes a score (§9.3) |
+| **Selector** | Choose what to build this cycle | **No** | Ranked table, autonomy caps | `greenlight` | Deterministic code (§8) |
+| **Planner** | Turn a greenlit candidate into a POC plan | Yes, thinking on | Brief, candidate, score, investigations, repo profile, files it opens in the POC's checkout | `submit_plan` | Bounded read-only tool loop (the Profiler's repo tools), so its checks name the repo's real tests and data |
+| **Builder** | Implement the plan in the POC worktree | Yes, thinking on | Plan, worktree, Evaluator feedback | Files in the worktree; commits made by the orchestrator | Bounded tool loop in the sandbox (§14) |
+| **Evaluator** | Judge the result against the plan's success criteria | Code first, then LLM | Plan, check outputs, diff summary | `report_outcome`, or feedback to the Builder | Run checks mechanically, then one schema-constrained verdict |
 
-Teletran itself never calls a model. Every role that needs judgment is performed
-by the agent the human already has open, in its own context — which is also what
-makes this a genuine MAS rather than one agent wearing different hats: each role
-gets a separate context/session with only the resources and tools it needs.
+**The Planner writes the success test before the Builder starts, and the Evaluator
+judges against it using real command output.** A model judging its own work
+against its own impression of the goal passes everything. This is the single most
+important rule in the build half of the system.
 
-**Semantic dedup is an Analyst responsibility, not a Collector one.** The
-Collector's own dedup (§12.2) is mechanical — title/URL matching — and will have
-false negatives (the same idea resurfacing from a different source weeks later).
-Before scoring a new candidate, the driving agent checks it against
-`poc-mas://ledger` for likely duplicates using its own judgment. This is what
-actually protects the "don't re-litigate rejected ideas" goal; the Collector's
-pass alone isn't strong enough to carry that on its own.
+**Semantic dedup stays a Reviewer responsibility.** The Collector's dedup is
+mechanical (identifiers, then titles; §12.2). The Reviewer is shown prior entries
+that look similar (see backlog `collector-prior-decision-links`) and may dismiss a
+candidate as a duplicate, citing the earlier entry's id.
 
-**The Profiler exists because relevance can only be judged against an
-understanding of the product, and that understanding has to be explicit.** In
-the first live trial, the scoring agent *did* build a real model of the product
-by exploring the repo — its rationales referenced the product's actual imaging
-modality and tech stack — but that model lived only in one session's context:
-never reviewed, never persisted, and never fed back into what the Collector
-searched for. Every candidate stayed generic, so every rationale was
-necessarily a "why not." The Profiler turns that implicit understanding into
-the Product Brief (§8.1, §12.6): written once, verified by the human once, and
-used by every step after it.
+**Why the Profiler exists.** Relevance can only be judged against an
+understanding of the product, and that understanding has to be explicit. In the
+first live trial the scoring agent did build a real model of the product, but it
+lived in one session's context: never reviewed, never persisted, never fed back
+into collection. The Profiler turns it into the Product Brief (§8.1).
 
 ## 7. POC Lifecycle (state machine)
 
 ```
-pending ─┬─→ dismissed                    (triaged out, never scored)
+pending ─┬─→ dismissed                      (Reviewer: not worth scoring)
          │
-         └─→ scored ─┬─→ watching         (relevance below threshold, §9)
-                     ├─→ rejected
-                     └─→ greenlit ─→ in-progress
-                                     │
-                                     ├─→ completed-pass
-                                     ├─→ completed-fail
-                                     ├─→ inconclusive
-                                     └─→ killed-early
+         └─→ scored ─┬─→ watching           (relevance below threshold, §9)
+                     ├─→ rejected           (human veto, `teletran reject`)
+                     └─→ greenlit ─→ planned ─→ in-progress ⇄ awaiting-approval
+                                                   │
+                                                   ├─→ completed-pass
+                                                   ├─→ completed-fail
+                                                   ├─→ inconclusive
+                                                   ├─→ killed-early
+                                                   └─→ needs-attention
 ```
 
-- `pending` — raw candidate from the Collector, not yet looked at.
-- `dismissed` — the Analyst looked and judged it not worth scoring (no usable
-  description, not a tool at all, clearly off-domain), recorded with a reason via
-  `dismiss`. Distinct from `rejected`, which is a human decision on a *scored*
-  candidate. Without this state, "reviewed and waved off" and "never looked at"
-  were indistinguishable in the ledger.
-- `scored` — the Analyst submitted a score grounded in the approved Product
-  Brief, and relevance met `relevance_threshold`; appears in the ranked table
-  awaiting a human decision.
-- `watching` — scored, but relevance fell below `relevance_threshold` (§9). Kept
-  and visible via `poc-mas://watch-list`, but out of the ranked table: adjacent
-  work worth monitoring, not acting on. A later re-score (for example after a
-  brief revision) can move it back to `scored`.
-- `rejected` — human declined; ledger records `decision_reason` (and optionally
-  `cooldown_until`) so the same idea isn't re-surfaced without new information.
-- `greenlit` — human approved; a `poc/<id>-<slug>` branch is created.
-- `in-progress` / `needs-attention` — Builder is working, checkpointed via
-  `start_build_checkpoint`; flips to `needs-attention` on a reported deviation or
-  an exceeded budget (§14).
-- `completed-pass` / `completed-fail` / `inconclusive` — Builder finished; outcome
-  and evidence recorded via `report_outcome`.
-- `killed-early` — the POC's own pre-declared kill criteria (or a hard budget
-  limit) triggered a stop before completion.
+- `pending` — raw candidate from the Collector.
+- `dismissed` — the Reviewer judged it not worth scoring (no usable description,
+  off-domain, a duplicate), with a reason.
+- `scored` — scored against the approved brief, relevance at or above
+  `relevance_threshold`; eligible for selection.
+- `watching` — scored below the relevance gate. Kept and visible, never built. A
+  re-score after a brief revision can move it back.
+- `rejected` — a human vetoed it. The Selector never picks a rejected candidate;
+  `cooldown_until` allows "not now" as opposed to "never".
+- `greenlit` — the Selector (or a human, via `teletran greenlight`) chose it. A
+  `poc/<id>-<slug>` worktree is created.
+- `planned` — the Planner's plan is stored (`poc-results/<id>/plan.yaml`).
+- `in-progress` — the Builder/Evaluator loop is running.
+- `awaiting-approval` — the Builder requested an external action (§14.3). The
+  POC's graph is suspended until a human approves or denies; other POCs proceed.
+- `completed-pass` / `completed-fail` / `inconclusive` — the Evaluator's verdict.
+- `killed-early` — a kill criterion or a hard budget limit stopped it.
+- `needs-attention` — a hard failure the system can't classify (an exception, a
+  sandbox that won't start, a model that keeps returning invalid output). Halts
+  that POC and is surfaced by `teletran status`; never retried in a loop.
 
 **Scoring is locked until a Product Brief is approved (§8.1).** A score made
-against an older brief version is *stale* — a visible flag, not a state: the
-candidate keeps its place in the ranked table or watch list until re-scored.
+against an older brief version is *stale*: a visible flag, not a state. The
+Selector never picks a candidate whose latest score is stale.
 
-## 8. Gating & Autonomy
+## 8. Autonomy and Human Control
 
-- **Always gated by default.** Nothing is built without an explicit human
-  greenlight from the ranked table.
-- Configurable via flags, with the always-gated mode strongly recommended:
-  - `max_pocs_to_greenlight` — cap on concurrent/per-cycle greenlights.
-  - `auto_mode: false` (default) — if enabled, Teletran should visibly warn this
-    is not recommended. Auto mode is intentionally conservative: a high score
-    threshold and a small `top_n`, so it only ever auto-picks the clearest cases.
+**There is no per-candidate human gate.** Revision 1 required a human greenlight
+for every build. Revision 2 builds unattended, so the protection the gate gave
+moves into explicit, enforced limits:
+
+- **Selection is deterministic code**, not a model decision. A candidate is
+  eligible when its status is `scored`, its latest score is not stale, it is not
+  in cooldown, and its `weighted_total` is at or above `autonomy.build_threshold`.
+  Eligible candidates are taken in ranked order.
+- **Throughput caps.** `autonomy.max_builds_per_cycle` (default 1) and
+  `autonomy.max_active_pocs` (default 2). Every POC holding a worktree counts:
+  `greenlit`, `planned`, `in-progress`, `awaiting-approval` and `needs-attention`, so
+  failures nobody reads stop new builds rather than piling up. Without caps a
+  generous Reviewer becomes a runaway build queue.
+- **Rejection with a cooldown.** `teletran reject <id> --days N` means "not now":
+  when the cooldown passes, the Selector puts the candidate back where its score
+  places it (stale if the brief has moved on). Without `--days` it is for good. A
+  person's `teletran greenlight` may overrule the relevance gate or their own veto;
+  the Selector picks only `scored` candidates.
+- **Budget per POC**: wall-clock minutes (`builder_budget_minutes`), Builder tool
+  steps (`llm.roles.builder.max_steps`) and Evaluator rounds
+  (`autonomy.max_eval_rounds`). The orchestrator enforces all three (§14). Minutes
+  and steps are per Builder round, so a POC's worst case is
+  (1 + `max_eval_rounds`) × the plan's budget.
+- **Kill switch.** `autonomy.enabled: false` makes `teletran run` stop after
+  review; nothing is built. `teletran pause` sets it.
+
+**What a human still controls**, all through the CLI:
+
+- **The Product Brief** (§8.1): drafted by the Profiler, approved by a person.
+  This stays a human gate on purpose. It happens once per product revision rather
+  than once per candidate, and every downstream judgment depends on it.
+- **External actions** (§14.3): anything that would reach outside the sandbox
+  waits for `teletran approve`.
+- **Vetoes and overrides**: `teletran reject <id>`, `teletran greenlight <id>`,
+  `teletran abandon <id>`.
 
 ### 8.1 Understanding Gate: the Product Brief
 
-The greenlight gate controls what gets *built*. This earlier gate controls what
-gets *scored*: **no candidate can be scored until a human-approved Product Brief
-exists**, and `submit_score` refuses otherwise. A score only means something
-relative to an understanding of the product, so that understanding has to be
-explicit and verified before any score built on it is trusted.
+**No candidate can be scored until a human-approved Product Brief exists**, and
+the ops layer refuses scores otherwise.
 
-**Flow:**
+1. **Profile.** `teletran brief draft` starts the Profiler. It reads the repo profile
+   (§12.7), opens the files it points at through read-only tools, and builds a
+   picture of the product.
+2. **Interview.** Where the repo leaves real gaps (goals, what "impactful" means,
+   constraints that aren't written down), the Profiler asks the human a few
+   targeted questions in the terminal (`brief.interview`: `adaptive` (default),
+   `always`, `off`).
+3. **Draft.** The Profiler submits the brief as structured fields. A draft never
+   unlocks scoring.
+4. **Review.** The human reads `poc-results/product-brief.md`. This is the
+   highest-leverage checkpoint in the system: one page, reviewed once, instead of
+   auditing every rationale later.
+5. **Approve.** `teletran brief approve`. Approval increments the version, unlocks
+   scoring, writes `domain_tags`, `exclusions`, `known_gaps` and
+   `known_constraints` into `poc-mas.yaml` in place (comments survive), prints the
+   before/after diff, records `derived_from_commit`, and commits the brief and
+   config change together.
 
-1. **Profile.** The driving agent reads `poc-mas://repo-profile` (§12.7), a
-   model-free map of the repo, then uses its own native tools to read what the
-   map points at: README, docs, plans, changelogs, open issues.
-2. **Interview.** Where the repo leaves real gaps — goals, what "impactful"
-   means for this product, constraints that aren't written down — the agent
-   asks the human a few targeted questions. Configurable via `brief.interview`:
-   `adaptive` (default: ask only about gaps), `always`, or `off`.
-3. **Draft.** The agent submits the brief via `submit_product_brief` (§12.6).
-   A draft never unlocks scoring.
-4. **Review.** The human reads the brief. This is the highest-leverage
-   checkpoint in the system: one page, reviewed once, instead of auditing every
-   rationale later. If the agent's model of the product is wrong, it is caught
-   here — before it shapes every score.
-5. **Approve.** `approve_product_brief`, called by the agent on the human's
-   instruction (the same pattern as `greenlight`). Approval increments the brief
-   version and unlocks scoring; writes the proposed `domain_tags`, `exclusions`,
-   `known_gaps` and `known_constraints` into `poc-mas.yaml` — editing only
-   those four fields in place, so hand-written comments and ordering elsewhere
-   in the file survive — and returns a before/after diff so nothing in the
-   config changes silently; records the commit the brief was derived from; and
-   commits the brief together with that config change (§13.1).
-
-**Revisions are on demand, never automatic.** To make "is it time?" answerable,
-`poc-mas://repo-profile` reports drift since the approved brief's commit
-(commits since, paths changed). When a revised brief is approved, scores made
-against an earlier version are **marked stale, not removed**: each keeps its
-place in the ranked table or watch list, visibly flagged with the version it was
-made against, and the Analyst is prompted to re-score. That keeps revisions
-non-destructive, consistent with the passive-visibility approach in §10 and §14.
-
-**Why the brief proposes config rather than living beside it.** The structured
-product fields in `poc-mas.yaml` (§12.1) exist to drive mechanical collection,
-but nothing ever filled them. The first live trial ran with every one empty, so
-the Collector searched on three hand-picked keywords while the scoring agent
-already knew far more specific terms. Having the brief *propose* those fields and
-approval *apply* them keeps `poc-mas.yaml` the single source of truth for the
-model-free Collector, while letting that understanding flow into what gets
-collected.
+**Revisions are on demand, never automatic.** The repo profile reports drift
+since the approved brief's commit. Scores made against an earlier version are
+marked stale, not removed, and the Reviewer re-scores stale candidates on the next
+run.
 
 ## 9. Ranking Rubric
 
-- Dimensions: **relevance**, **impact**, **feasibility/complexity** (inverse),
-  **time-to-signal**, each scored **1–5, higher is better on every dimension**
-  (feasibility 5 = most tractable, time-to-signal 5 = fastest). The scale is
-  published in `poc-mas://rubric` and enforced by `submit_score`.
-- **Relevance is a gate, not just a term in the sum.** A weighted sum lets
-  "easy" compensate for "irrelevant": in the first live trial, a set of study
-  notes the scoring agent itself called "not a specific reusable tool" tied for
-  first place on high feasibility and time-to-signal alone, landing near the
-  middle of the scale. Candidates whose relevance is below `relevance_threshold`
-  (default `3`) go to `watching` instead of the ranked table (§7). Above the
-  gate, ranking remains a weighted sum, which keeps it explainable.
-- Weights are configurable per product; **default profile favors impact**.
-- **Every score must be grounded in the approved Product Brief** (§8.1), through
-  required structured fields rather than one free-text rationale:
-  - `product_fit` — which specific goal, gap, or constraint of *this* product
-    the candidate addresses, as described in the brief.
-  - `impact_for_product` — what concretely changes for this product if the
-    hypothesis holds.
-  - `references` — the evidence the score rests on.
+- Dimensions: **relevance**, **impact**, **feasibility**, **time-to-signal**, each
+  **1–5, higher is better** (feasibility 5 = most tractable, time-to-signal 5 =
+  fastest). Enforced by the ops layer, and by the Reviewer's output schema.
+- **Relevance is a gate.** Below `relevance_threshold` (default 3) a candidate goes
+  to `watching`. Above it, ranking is a weighted sum, which keeps it explainable.
+- Weights are configurable; the default favours impact.
+- **Every score is grounded in the brief** through required fields:
+  `product_fit` (which goal, gap or constraint of this product it addresses),
+  `impact_for_product` (what concretely changes if it works) and `references`
+  (the evidence). Each reference is checked: a repo path that doesn't exist or a
+  URL answering 404 rejects the score; one that can't be checked is recorded
+  `unverified`.
+- Every score is stamped with the weights, the brief version, and `scored_by`,
+  which is now the model id and role, not a self-report.
 
-  Teletran cannot judge whether that reasoning is *good* — it has no model, by
-  design — but it can require its *shape*, so a generic "could be relevant" is
-  visibly thin rather than indistinguishable from real analysis.
-- Every score is stamped with the weights used and the **brief version** it was
-  made against (`score_history`), since both change over the life of the ledger
-  and comparisons across time need that context.
+### 9.1 Why evidence: the first live run
+
+The first MAS run on a real product put three repos in its top five that the
+product's owner dismissed on sight: zero stars and forks, no independent benchmark,
+mostly notebooks. One README said "my contribution is integration, not independent
+authorship"; another said "not runnable by third parties". The Reviewer had seen only
+their one-line descriptions, and the GitHub source had dropped its star floor to find
+them. Candidates claim quality; the Reviewer must be shown what backs the claim, and
+Teletran must not believe more than that.
+
+### 9.2 Evidence and caps
+
+- **Evidence is gathered before review, without a model** (`collector/evidence.py`):
+  - for a repo (the candidate's own, or the code a paper links to): stars, forks,
+    open issues, created and last-push dates, archived, licence, the notebook share
+    of its code, its top-level files, the README and the dependency manifest;
+  - for a paper: peer-reviewed (journal record), preprint, or unknown; citations.
+  A failed fetch is recorded as a problem, so "couldn't look" stays distinct from
+  "found nothing". A spent rate limit stops the pass; the rest wait for the next run.
+- **The Reviewer classifies** each candidate's `kind` (`method`, `integration`,
+  `archive`, `dataset`, `other`), its `underlying_methods`, and its
+  `evidence_level`: `none` (no reported results), `self_reported` (the authors' own
+  numbers, peer-reviewed or not), or `corroborated` (adoption or an independent
+  benchmark), with a one-sentence `evidence_basis`.
+- **Ops caps what the evidence can't support**, after the model answers:
+
+  | Condition | Cap |
+  |---|---|
+  | evidence `none` | impact ≤ 2 |
+  | evidence `self_reported` | impact ≤ 3 |
+  | `corroborated` claimed with no checkable adoption (100+ stars, 20+ forks or 20+ citations) | treated as `self_reported` |
+  | kind `integration` | impact ≤ 2 |
+  | kind `archive` | impact ≤ 2, feasibility ≤ 2 |
+  | repo archived | feasibility ≤ 2 |
+  | repo ≥ 50% notebooks, or no push in two years | feasibility ≤ 3 |
+
+  Each change is recorded on the score (`caps`), so the human sees the model's
+  number and why it was lowered. Peer review alone is not corroboration.
+- **Integrations and archives are dismissed** unless the integration itself is what
+  the product would adopt. Their `underlying_methods` stay on the entry: the
+  Investigator (Phase 13d′, part 2) follows them up as candidates of their own, and checks
+  claims against sources an API search doesn't return (leaderboards, linked code).
+- **The GitHub source never drops its star floor.** When nothing new clears it, it
+  widens the window to established repos pushed recently. A repo with no traction
+  that matters usually arrives through its paper.
+
+### 9.3 Investigator and Critic: challenging the ranking
+
+With no human gate before a build, the ranking is the decision, and one
+schema-constrained call per candidate made it. The re-review of the first run still
+showed that call ignoring its own rubric (two papers dismissed for having no linked
+code, after the prompt said that is never a reason). Something has to read the
+ranking critically, with facts the Reviewer didn't have.
+
+```
+Reviewer ─▶ Investigator ─▶ Critic ──objections──▶ Reviewer rescores ─▶ Selector
+                 ▲             │
+                 └──requests───┘   at most review.critic_rounds times (default 1)
+```
+
+- **The Investigator** runs on each candidate in the top `review.critic_top_n`
+  (default 5) or above the build threshold, whichever is more. It checks the claims
+  against sources an API search doesn't return (a leaderboard, the linked code, the
+  repo's own issues), records what it verified with the URLs it fetched, and turns
+  `underlying_methods` the product doesn't already use into drill-down candidates
+  (one level deep, at most 3 per candidate). `fetch_page` is http(s) only, size-capped,
+  and refuses private and loopback addresses, so a crafted link can't reach the local
+  model server or the LAN.
+- **The Critic** sees those candidates side by side, which the Reviewer never does,
+  and returns objections, each one typed:
+  `ungrounded` (the `product_fit` doesn't match the brief),
+  `evidence_mismatch` (the score or assessment contradicts the evidence),
+  `inconsistent` (ranked against another candidate in a way the evidence doesn't support),
+  `duplicate` (the same work as another entry),
+  `already_used` (the product already does this),
+  `rubric_violation` (e.g. a dismissal for a reason the rubric rules out).
+  Each objection cites a fact from the evidence record or a URL the Investigator
+  fetched; ops refuses one that cites nothing checkable, because a Critic told to
+  find fault will otherwise invent it. An objection may instead request evidence,
+  which goes back to the Investigator.
+- **Rounds.** `review.critic_rounds` (default 1) bounds the Critic ⇄ Investigator
+  loop. A round ends the loop early when the Critic makes no significant objection
+  (none that would move a candidate into or out of the build range, change a kind,
+  or flag a duplicate) and requests no evidence.
+- **Only the Reviewer scores.** Objections and new evidence go back to it as a
+  rescore of the affected candidates. It may reject an objection, with a recorded
+  reason. Ops records each objection, its outcome (`accepted`, `rejected`,
+  `withdrawn`), and the score change it caused, so Phase 14 can measure whether the
+  Critic's corrections were right.
+- **The rubric decides what is consistent, never another decision.** Seen live: a
+  Critic that read the dismissals used three "no code" dismissals as precedent to
+  argue for dismissing scored papers without code, and one was accepted. Dismissals
+  now carry a `dismiss_category` (`no_usable_description`, `not_a_method`,
+  `out_of_domain`, `integration`, `archive`, `duplicate`), refused by ops otherwise;
+  there is deliberately no category for missing code.
+- **A tool loop's last call can only finish.** Seen live: two of five
+  investigations browsed past the final warning and lost everything they had found.
+- **What the Critic doesn't do:** check a POC plan's success test. Whether a check
+  could pass by accident is a property of the plan, and belongs with the Evaluator.
 
 ## 10. Notification Stance (v1)
 
-**Passive only.** The pending queue and ranked table simply exist; the human
-checks them when they open a session with their agent. No email/Slack/webhook
-integration in v1 — deliberately deferred rather than building an integration
-before it's clear it's needed. The Collector still logs every run (including
-failures) to `poc-results/collector.log` so a silent cron failure remains
-inspectable even without active notification.
+**Passive.** `teletran status` prints what happened since the last run: new
+candidates, scores, builds started, outcomes, POCs awaiting approval or needing
+attention. Every run also logs to `poc-results/collector.log` and the run's trace
+(§18). No email, Slack or webhooks in v1. The one exception worth revisiting
+first is `awaiting-approval`, since an unread approval stalls a POC; see §22.
 
 ## 11. Scope: Single Product per Install
 
-One Teletran install = one product, one repo, one config, one ledger — matching
-the pip-install-per-repo pattern (similar to tools like `pre-commit`). A team
-covering multiple products installs Teletran multiple times. Portfolio mode
-(one install, multiple product configs/ledgers, cross-product view) is a
-plausible future extension, not v1.
+One install = one product, one repo, one config, one ledger. A team covering
+several products installs Teletran several times. Portfolio mode is a future
+extension.
 
 ## 12. Data Contracts
 
 ### 12.1 Product Config (`poc-mas.yaml`, repo-local)
 
-Structured fields used for cheap, mechanical filtering — kept deliberately
-small:
+Unchanged from revision 1 except where noted:
 
-- `product_name`, one-line `description`
-- `domain_tags` — search terms for the Collector, e.g.
-  `["computer vision", "object detection", "edge inference"]`
-- `tech_stack`
-- `repo_location`, `base_branch` (default `main`; teams may point this at `develop`)
-- `known_constraints` — latency budget, hardware targets, compliance, cost ceiling
-- `known_gaps` — explicit backlog/pain points; feeds the repo-issues source and
-  relevance scoring directly
-- `exclusions` — explicitly out-of-bounds areas. The Collector drops any
-  candidate whose title or summary matches one (whole words, case-insensitive);
-  that filter is the guarantee. Exclusions also go into a source's query as
-  negative terms where that source's syntax reliably supports it, which only
-  saves result slots. Per-source query behaviour is an implementation detail
-  (see the implementation plan), not part of this contract.
-- **`domain_tags`, `known_constraints`, `known_gaps` and `exclusions` are
-  normally written by approving a Product Brief** (§8.1), which proposes them.
-  They can still be hand-edited, but in practice nobody fills them in by hand:
-  the first live trial ran with every one of them empty.
-- `context_docs` — paths to PRD/strategy documents the driving agent reads in
-  full. Still honoured, as an *input* to the Product Brief, but no longer the
-  only route to product understanding: most repos never list any, which is why
-  the brief derives that understanding from the repo itself.
-- `relevance_threshold` — minimum relevance (1–5) for a scored candidate to
-  enter the ranked table rather than `watching` (§9). Default `3`.
-- `brief.interview` — `adaptive` (default) | `always` | `off` (§8.1).
-- optional overrides: `rubric_weights`, extra `sources`
-- `reviewers` — optional; defaults to whoever runs the review command. Only
-  needed if a team wants named reviewers surfaced.
-- `schema_version` — for forward-compatible format changes.
+- `product_name`, `description`, `base_branch` (default `main`)
+- `domain_tags`, `known_constraints`, `known_gaps`, `exclusions` — normally
+  written by approving a brief
+- `context_docs` — extra documents the Profiler reads in full
+- `relevance_threshold`, `rubric_weights`, `brief.interview`
+- `sources.<name>` — per-source tuning and the *name* of a credential variable
+- `builder_budget_minutes` — now enforced (§14)
+- `schema_version`
+- **Removed:** `tech_stack` and `reviewers`, which nothing ever read. The repo
+  profile derives the stack from the tree.
+- **New in revision 2:**
 
-### 12.2 Candidate (pending, pre-score)
+```yaml
+llm:
+  base_url: http://localhost:8080/v1   # any OpenAI-compatible endpoint
+  api_key_env: null                    # name of an env var, never the key
+  model: teletran-gemma26              # default model id for every role
+  timeout_seconds: 300
+  roles:                               # per-role overrides; all optional
+    profiler: { thinking: true,  max_tokens: 8000 }
+    reviewer: { thinking: false, max_tokens: 2500 }
+    investigator: { thinking: true, max_tokens: 6000, max_steps: 12 }
+    critic:   { thinking: true,  max_tokens: 16000 }
+    planner:  { thinking: true,  max_tokens: 6000, max_steps: 10 }
+    builder:  { thinking: true,  max_tokens: 8000, max_steps: 40 }
+    evaluator:{ thinking: true,  max_tokens: 8000 }
+review:
+  critic_rounds: 1                     # Critic <-> Investigator rounds; ends early with no significant objection (§9.3)
+  critic_top_n: 5                      # how much of the ranking is investigated and challenged
+  drill_down_per_candidate: 3
+autonomy:
+  enabled: true
+  build_threshold: 3.5                 # minimum weighted average on the 1-5 scale (weighted_total / sum of weights)
+  max_builds_per_cycle: 1
+  max_active_pocs: 2
+  max_eval_rounds: 2                   # Builder retries after a failed evaluation
+sandbox:
+  image: python:3.12-slim
+  memory: 4g
+  cpus: 2
+  command_timeout_seconds: 300
+  packages: auto                       # auto | ask -- install from PyPI without asking (§14.3)
+  min_package_age_days: 30             # refuse names newer than this (slopsquatting)
+  fetch_domains:                       # downloads from these hosts don't ask
+    [huggingface.co, github.com, objects.githubusercontent.com,
+     zenodo.org, figshare.com, arxiv.org]
+```
 
-- `id`, `title`, `source` (link), `first_seen_at`, `last_seen_at`
-- raw excerpt/summary from the Collector (no judgment applied)
+### 12.2 Candidate and Ledger Entry
 
-### 12.3 Per-POC PRD
+Unchanged in substance from Phases 10–12: `id`, `title`, `normalized_title`,
+`source`, `summary`, `provenance` (source, query, rank, the source's own numbers,
+kept raw and never used for ranking), normalised `identifiers`, `canonical`,
+`also_seen`, `first_seen_at` / `last_seen_at`, `status`, `score_history`,
+`decision_reason`, `cooldown_until`, branch and isolation fields, outcome fields.
 
-- `id` (e.g. `POC-2026W37-03`), `title`, `source`
+Changes: `prd_path` is replaced by `plan_path`, which the Planner now actually
+fills (`prd_path` was specified in revision 1 and never set). Schema version 4 → 5
+for the new statuses. Version 4 files load unchanged; a pre-revision-2 install
+reading a `planned` entry refuses with an upgrade message.
+
+### 12.3 POC Plan (`poc-results/<id>/plan.yaml`)
+
+Written by the Planner, validated by ops, immutable once the build starts (a
+revised plan is a new version, `plan.v2.yaml`, and the reason is recorded).
+
 - `hypothesis` — "if we do X, we expect Y"
-- `relevance_rationale` — why this matters to *this* product
-- `references` — links, articles, repos, papers
-- `score_breakdown` — relevance / impact / feasibility / time-to-signal, weighted
-  total, the grounding fields (`product_fit`, `impact_for_product`,
-  `references`), and the `brief_version` it was made against (§9)
-- `minimum_steps` — the actual validation plan
-- `success_criteria` — explicit, falsifiable "signs of oil"
-- `kill_criteria` — stop condition, checked *during* the build
-- `estimated_effort` — time/cost budget
-- `branch` — link
-- `status` — per the lifecycle in §7
-- `outcome_summary`, `recommendation` (promote / revisit later / drop / needs
-  bigger POC) — filled by the Reporter step
-- timestamps
+- `approach` — a short description of what will be built
+- `steps` — an ordered list, each small enough for a handful of Builder tool calls
+- `success_criteria` — each with a `description` and a `check`: a command run in
+  the sandbox whose exit code is the mechanical result, and optionally
+  `expect_output`, a substring or regex its output must contain
+- `kill_criteria` — conditions under which the attempt should stop early, judged
+  by the Evaluator between rounds
+- `dependencies` — packages the plan expects to need, installed before the Builder
+  starts so a missing or invented name surfaces at planning time rather than
+  mid-build
+- `budget_minutes` — at most `builder_budget_minutes`
 
-### 12.4 Ledger Entry (persistent memory across all runs)
+A plan with no runnable `check` is refused. Signs of oil have to be observable.
+The Planner and the Builder are told the sandbox's CPUs, memory and per-command
+limit (`sandbox.command_timeout_seconds`), which the checks run under too. Seen live:
+a plan that ran a large model on 20 full-size frames timed out on every attempt.
+Ops refuses, listing every problem at once so the Planner fixes them in one pass:
 
-- `id`, normalized title (for fuzzy dedup against future scans)
-- `summary` — what the source itself said (e.g. a repo description), kept next
-  to the score so a reviewer sees the Collector's raw signal alongside the
-  agent's inference
-- `first_seen_at` / `last_seen_at`
-- `status` (§7)
-- `score_history` — one entry per scoring, each with `date`, `weights_used`,
-  `brief_version`, the four scores, and the grounding fields `product_fit`,
-  `impact_for_product` and `references`. A score is **stale** when its
-  `brief_version` is older than the currently approved brief (§8.1).
-- `decision_reason` — why dismissed, rejected, or killed; checked before ever
-  re-suggesting the same idea
-- `cooldown_until` — optional, for "not now" vs. permanent "no"
-- links: source, PRD, branch(es)
-- `schema_version`. Score entries written before the Product Brief existed carry
-  no `brief_version`; they still load, and are treated as stale.
+- a check whose exit code isn't the command's own: `||`, commands after `;`, a
+  pipeline (its exit code is the last command's; `expect_output` checks what a
+  command prints), a trailing `&`, several lines
+- a check made only of commands that can't fail (`echo`, `true`, `cd`, `exit`)
+- a dependency that isn't a PyPI name with an optional version: a URL or a path
+  can't be checked for existence and age before install (§14.3)
+- no steps, more than 15, no success criterion, more than 8, or a budget outside
+  1..`builder_budget_minutes`
 
-### 12.5 `poc-results/` Directory (durable memory, decoupled from code)
+A Planner that ends without a plan (out of steps, or prose instead of tool calls)
+leaves the POC `needs-attention`. An unreachable model leaves it `greenlit`, and the
+next run plans it. Teletran's worktrees live under `.teletran/`, which ignores
+itself, so the host repo's `git status` stays clean.
 
-Lives on the base branch, **separate from `poc/*` code branches on purpose**:
+### 12.4 Outcome Report (`poc-results/<id>/report.md`)
+
+Rendered from the Evaluator's verdict: status, a summary, each success criterion
+with its check command, exit code and an output excerpt, kill criteria evaluated,
+the recommendation (`promote` / `revisit-later` / `drop` / `needs-bigger-poc`),
+budget used, the branch, and the run id whose trace holds the full detail. Also:
+checks the Evaluator judged weakened and why, its analysis, each earlier round's
+feedback, and the plan's dependencies with their resolved versions.
+
+**The verdict is held to the checks (ops `check_verdict`), every problem listed at
+once, with one retry before the POC goes `needs-attention`:**
+
+- `completed-pass` needs every check to pass mechanically (exit 0, and
+  `expect_output` matched) and none judged weakened. The model may judge a passing
+  check hollow; it may never call a failing check a pass.
+- `killed-early` needs a kill criterion marked hit, with evidence.
+- `retry` needs feedback and a round left (`autonomy.max_eval_rounds`); it sends
+  the POC back to the Builder, whose next round starts a fresh context holding the
+  feedback and the checks' results, in a worktree holding the earlier round's work.
+- `promote` only after a pass.
+
+An outcome commits what the checks wrote to the POC branch, then removes the
+worktree (its `.deps/` can be gigabytes); the branch stays. An unreachable model
+leaves the POC built, to be evaluated next run.
+
+### 12.5 `poc-results/` Directory
 
 ```
 poc-results/
-  ledger/
-    <id>.yaml         (one entry per candidate/POC — sharded for git-friendly
-                        diffs and low write-conflict surface; see §13.1)
-  collector.log
-  product-brief.md   (rendered current approved Product Brief — §12.6)
-  briefs/
-    v<n>.yaml         (structured source of every brief version, draft or approved)
-  <id>/
-    report.md        (the outcome half of the per-POC PRD)
-    run-state.json    (resume checkpoint — see §15)
+  ledger/<id>.yaml        one entry per candidate, committed
+  product-brief.md        rendered current approved brief, committed
+  briefs/v<n>.yaml        every brief version, committed
+  <id>/plan.yaml          the POC plan, committed
+  <id>/report.md          the outcome, committed
+  collector.log           committed
+  approvals/<id>-<n>.yaml pending and decided external-action requests, committed
+  traces/<run-id>.jsonl   every agent call and tool call, gitignored (§18)
+  .state/                 LangGraph checkpoints, gitignored
 ```
 
-Deleting every `poc/*` branch never touches this directory — discarding all the
-experimental code and keeping the memory of what was learned are independent
-operations. This also leaves room for swapping the backing store for a richer
-memory system later without touching the rest of the design.
+Deleting every `poc/*` branch never touches this directory. Discarding the code
+and keeping the memory of what was learned are independent operations.
 
-### 12.6 Product Brief (`poc-results/product-brief.md`)
+### 12.6 Product Brief
 
-The explicit, human-verified understanding of the product that every score is
-grounded in (§8.1). The agent submits it as **structured fields**; Teletran
-checks that every required section is present and renders the markdown. That is
-the same "enforce shape, not judgment" principle as the score fields, and it
-keeps the proposed config machine-readable for write-back.
+Unchanged from revision 1: structured fields (what the product does, current
+approach, where it's heading, known limitations, constraints, interview notes,
+sources, proposed config), versioned explicitly under `briefs/`, rendered to
+`product-brief.md`.
 
-**Versioned explicitly, not through git history.** Each version is stored as its
-own structured file under `poc-results/briefs/` (`v1.yaml`, `v2.yaml`, …) with a
-`status` of `draft` or `approved`, and `product-brief.md` is the rendered current
-approved version. Explicit storage means history works identically when git is
-disabled (§13.2), and a stale score can always be read against the exact
-understanding it was made under.
+### 12.7 Repo Profile
 
-- `brief_version`, `status` (`draft` | `approved`), `approved_at`
-- `derived_from_commit` — the commit the brief was built against; the anchor for
-  the drift signal in §12.7
-- **What the product does** — purpose, users, the problem it solves
-- **Current approach** — architecture, stack, key techniques, data
-- **Where it's heading** — active plans, roadmap items, open issues that
-  indicate direction
-- **Known limitations** — what currently doesn't work well
-- **Constraints** — hardware, compliance, data availability, anything that rules
-  options out
-- **Interview notes** — the questions the agent asked and the human's answers
-  (§8.1), so intent that was never written down becomes part of the reviewed,
-  versioned record
-- **Sources** — which files, issues and docs the brief was built from
-- **Proposed config** — `domain_tags`, `exclusions`, `known_gaps`,
-  `known_constraints`, applied to `poc-mas.yaml` on approval
+Unchanged: a model-free, deterministic map of the host repo (tracked tree, language
+mix, manifests, high-signal docs, recent activity, drift since the approved brief).
+A **map, not a pack**: it tells an agent where to look. With a small model's
+context budget this matters more than before. Symbol outlines (backlog
+`agents-symbol-outlines`) move up in priority because the Planner and Builder need
+to know what the code contains without reading all of it.
 
-### 12.7 Repo Profile (`poc-mas://repo-profile`)
+### 12.8 Agent-proposed queries
 
-A **model-free**, deterministic map of the host repo, computed on request. It is
-the Profiler's starting point, and it is the same for every agent and session.
-
-- Tracked file tree (`git ls-files`, so `.gitignore` is respected), with language
-  mix by extension
-- Dependency manifests present (`pyproject.toml`, `requirements*.txt`,
-  `package.json`, `environment.yml`, …)
-- Discovered high-signal docs: README, `docs/`, plan and roadmap files,
-  changelogs, and any `context_docs`
-- Recent activity: most-changed paths and recent commit subjects
-- **Drift since the approved brief** — commits and changed paths since its
-  `derived_from_commit`; the on-demand refresh signal (§8.1)
-
-It is a **map, not a pack**: it tells the agent where to look instead of
-concatenating file contents. The agent already has native file access, and
-dumping contents would burn context, scale badly on large repos, and risk
-copying secrets into committed artifacts.
-
-**No new dependencies** — everything above is `git` plus the standard library.
-Evaluated and declined as dependencies (2026-09): `gitingest`, the Python
-`repomix` port, `code2prompt` and `files-to-prompt`, which are packers and are
-variously stale or unofficial; `serena-agent`, which carries 33 exact-pinned
-dependencies including a vendor LLM SDK, contradicting §5's vendor neutrality;
-and `tree-sitter-language-pack`, which despite describing itself as pre-compiled
-grammars is built around downloading native parser libraries from a remote
-manifest at runtime — not acceptable for a tool that runs inside private
-repositories. Symbol-level outlines are a future optional extra (§20).
+Optional, off by default (`scout.propose_queries: false`): the Scout asks the model
+for up to N extra search phrases derived from the brief, and the Collector runs
+them alongside `domain_tags`. Provenance records `origin: agent` and the phrase.
+The model-free baseline always runs too, because agent-generated ideas cluster
+near their starting point.
 
 ## 13. Branch & Repo Workflow
 
-- Base branch is configurable (`base_branch`, default `main`); all
-  Teletran-authored docs/ledger updates target it.
-- Each greenlit POC gets `poc/<id>-<slug>`; the Builder never touches the base
-  branch.
-- **No auto-merge, ever** — a POC proving signs of oil is evidence, not
-  shippable code.
-- **No auto-delete, ever** — branches are kept (pass, fail, or killed-early) as
-  evidence or a seed for later; pruning is a manual human decision.
+- Each greenlit POC gets a git worktree on `poc/<id>-<slug>` (or a workspace copy
+  when git is unavailable, as in revision 1 §13.2).
+- **Agents have no git tool.** The orchestrator commits on the Builder's behalf to
+  the POC branch after each step that changed files, so the branch history is the
+  build log. Nothing in Teletran can push, force, rewrite history, or touch any
+  branch but the POC's own.
+- Teletran's bookkeeping commits land on `base_branch` at defined points: after a
+  collection, after each review pass, after brief approval, after a plan is
+  stored, after an outcome. Each stages explicit paths only.
+- **No auto-merge, no auto-delete, ever.**
 
-### 13.1 Commit Protocol
+## 14. Builder Sandbox & Guardrails
 
-Teletran writes files to disk immediately on every tool call. It does **not**
-git-commit on every write — that would spam history and widen the window for
-write races between the Collector and a driving-agent session. Instead, Teletran
-commits its own bookkeeping (ledger, reports) at defined checkpoints only: after
-`report_outcome`, after each Collector run, and after `approve_product_brief` —
-which commits the approved brief together with the `poc-mas.yaml` change it
-produced, so history never holds an approved brief whose config change was left
-uncommitted. The Builder's own commits on the
-`poc/<id>` branch are unaffected by this — those happen per-step as the driving
-agent works, using its own native git tooling, and are the real anchor for
-resume (see §15).
+Revision 1's guardrails were advisory because Teletran had no control over the
+agent's process. Revision 2 owns the process, so they are **enforced**.
 
-### 13.2 Git Is Optional, Strongly Recommended
+### 14.1 Isolation
 
-The `poc-results/` memory store (ledger, reports) is plain files and works
-identically with or without git. Branch-based isolation for the Builder,
-however, is inherently a git feature. If git is unavailable or disabled,
-Teletran falls back to directory-based isolation — a copied workspace per POC
-under `.teletran/workspaces/<id>/` — preserving the same non-destructive rules
-(never touches the main working copy, never auto-deleted), just without git's
-diffing/history for free. Using git is strongly recommended; going without it
-is a supported but strictly weaker mode.
+The Builder's commands run in a Docker container, one per Builder run:
 
-## 14. Builder Guardrails
+- `--network none`
+- read-only root filesystem, `tmpfs` for `/tmp`
+- only the POC worktree is mounted read-write, at `/work`
+- `--cap-drop ALL`, `--security-opt no-new-privileges`, memory, CPU and PID
+  limits from `sandbox:`
+- each command has a timeout; the container is removed at the end of the run
 
-Teletran has no process control over the driving agent — it runs in its own
-session, on its own subscription. So these guardrails are **checkpoint-gated
-and advisory, not enforced**: Teletran can make drift visible and require an
-honest self-report, but it cannot forcibly stop a runaway session mid-flight.
-That's a materially weaker guarantee than "enforced," and worth stating plainly
-rather than implying otherwise.
+Verified on the reference machine (Docker Desktop on Windows), and kept verified by
+`tests/sandbox` (`-m docker`): writes inside `/work` succeed; writes to `/etc`,
+`.deps/`, `.data/` and `.git` fail with "Read-only file system"; DNS and direct
+connections fail; a command past its timeout is cut off.
 
-- **Budget tracking** (time and/or cost, from config or a global default) via
-  `start_build_checkpoint` — once a POC's declared budget is exceeded, further
-  checkpoints are flagged `over-budget` in the ledger. The driving agent's own
-  instructions are what tell it to stop and report at that point.
-- **Introspection self-check** — every `start_build_checkpoint` call carries a
-  lightweight self-report from the driving agent: still on-track toward the
-  hypothesis/success criteria? using sampling/EDA rather than brute-force
-  reading raw data volumes (e.g. not reading entire image sets directly)? any
-  deviation, and why? A reported deviation (or a checkpoint that's overdue)
-  flips the POC to a `needs-attention` state, surfaced the same passive way as
-  everything else (§10) — this is a nudge/visibility mechanism, not a hard
-  stop.
-- **Scope lock** — only the POC's own branch; never the base branch, never
-  another POC's branch.
-- **No destructive git ops** — no force-push, no history rewrite, no deleting
-  other branches.
-- **No real-world side effects** — no production systems, no real
-  payments/emails/deploys; POCs run in isolated/dev environments only.
-- **Least-privilege credentials** — only what the config explicitly grants for
-  that POC's declared needs.
-- **Dependency flagging** — anything requiring a new paid API or heavy
-  dependency must surface *before* greenlight (as part of feasibility scoring),
-  not be discovered mid-build.
-- **Full audit trail** — every commit plus a build log attached to the PRD, so
-  a human can review what happened without re-running it.
+- `.deps/` and `.data/` are mounted read-only inside `/work`, and `.deps/` also at
+  `/deps`. Packages live in a virtualenv at `/deps/venv`, the same path in the
+  install container, so later installs see what's there and the venv's scripts work
+  in the sandbox. The Builder's code can't plant a file the next install would run.
+- **The worktree's `.git` is mounted read-only, and checked before every host git
+  call.** Teletran runs git on the host, in a directory the sandbox can write. If the
+  sandbox could aim `.git` at a git directory it planted, that directory's config
+  (`core.fsmonitor`, for one) would run commands on the host. `git_ops.check_worktree_link`
+  refuses unless `.git` points into the host repo's own `.git/worktrees/`. POC commits
+  run with hooks disabled, since a hook config the Builder wrote would also run on
+  the host.
+- Commits leave out `.deps/`, `.data/` and any file over 5 MB, which is reported.
 
-## 15. Resume After Crash / Rate Limit / Token Exhaustion
+**Why a container and not an allow-list.** Path checks and command allow-lists
+stop working the moment the agent can run code it wrote: `python script.py` can
+open any file or socket. Only the operating system can enforce the boundary.
 
-- **Scanner/Analyst-equivalent steps** — coarse, phase-level checkpoints;
-  cheap enough to redo, but outputs (`candidates.json`, ranked table) persist
-  as soon as each phase finishes.
-- **Builder** — fine-grained: every meaningful sub-step (each commit) is a
-  checkpoint via `start_build_checkpoint`, recorded in
-  `poc-results/<id>/run-state.json` (current phase, last completed step, last
-  commit hash). Re-running a build after any interruption resumes from the
-  last completed checkpoint instead of restarting.
-- **Durability note**: resume depends on files being written to disk, not on
-  them being git-committed (see §13.1) — a crash loses in-memory state, not
-  files already flushed. The real anchor for Builder resume is the POC's own
-  commit history on `poc/<id>`, which is unaffected by how often Teletran
-  commits its own bookkeeping on the base branch. The only edge case this
-  doesn't cover is losing the working tree itself before a checkpoint commit
-  lands (fresh clone, different machine) — an accepted trade-off rather than
-  something engineered around, given resume is primarily about surviving rate
-  limits/token exhaustion within the same session, not infra loss.
-- **Failure classification**:
-  - *Transient* (rate limit / token exhaustion mid-call) → retry with backoff,
-    same checkpoint, not a crash.
-  - *Budget exhausted* (the guardrail in §14) → not a crash; a normal
-    `inconclusive`/over-budget outcome, reported as such.
-  - *Hard failure* (an actual bug/exception) → halt and surface to the human
-    rather than looping indefinitely.
+### 14.2 Builder tools
 
-## 16. MCP Contract
+| Tool | Runs | Notes |
+|---|---|---|
+| `list_dir(path)`, `read_file(path, start?, end?)`, `search(pattern, path?)` | Host, against the worktree | Paths resolved (symlinks included) and refused outside the worktree |
+| `write_file(path, content)`, `replace_in_file(path, old, new)` | Host, against the worktree | Same path jail. Whole-file and exact-replace edits only; small models produce broken diffs |
+| `run(command)` | Sandbox | Any command; the container is the boundary. Output truncated to a fixed budget |
+| `install_packages(names)` | Install container | §14.3: automatic, after a PyPI check |
+| `fetch(url)` | Teletran, into `.data/` | §14.3: automatic for `fetch_domains`, otherwise asks |
+| `request_external_action(kind, detail, why)` | Orchestrator | §14.3: anything else that needs the outside world |
+| `finish(summary)` | Orchestrator | Ends the loop and hands over to the Evaluator |
 
-### Resources (read-only)
+There is no git tool, no network tool, and no tool that reads outside the
+worktree.
 
-- `poc-mas://config`
-- `poc-mas://context-docs` — one JSON manifest of `{path: content}` for every
-  path in `config.context_docs`, rather than one resource per file
-- `poc-mas://repo-profile` — the model-free repo map, including drift since the
-  approved brief (§12.7)
-- `poc-mas://product-brief` — the current brief, its status and version (§12.6)
-- `poc-mas://rubric` — dimensions, the 1–5 scale, weights, `relevance_threshold`
-- `poc-mas://sources` — every venue Teletran knows about and whether it was
-  searched, disabled for this product, or blocked for want of a credential. Where
-  Teletran looks decides what it can find, so the agent scoring the results must
-  be able to see what was never searched
-- `poc-mas://candidates/pending`
-- `poc-mas://ledger`
-- `poc-mas://ranked-table` — scored candidates above the relevance gate, with
-  stale scores flagged
-- `poc-mas://watch-list` — scored candidates below the relevance gate (§7, §9)
-- `poc-mas://poc/{id}`
+### 14.3 Reaching outside the sandbox
 
-### Tools (writes — Teletran records decisions the driving agent already made)
+The Builder's code never gets a network. What it needs from outside, the
+orchestrator fetches for it, in a separate short-lived container that **can reach
+the network but cannot see the repo**: its only mount is the POC's `.deps/`
+(packages) or `.data/` (downloads) directory, which holds nothing worth stealing.
 
-- `submit_product_brief(what_it_does, current_approach, direction,
-  limitations, constraints, sources, domain_tags, exclusions?, known_gaps?,
-  known_constraints?, interview_notes?)` — the proposed config's four fields are
-  passed as top-level arguments —
-  submits a draft Product Brief as structured fields; Teletran checks every
-  required section is present, stores it as the next version, and renders the
-  markdown (§12.6). Never unlocks scoring on its own
-- `approve_product_brief(notes?)` — the human's approval, called by the agent on
-  instruction: increments the version, unlocks scoring, writes the proposed
-  fields into `poc-mas.yaml` in place (preserving comments), returns the
-  before/after diff, and marks scores
-  made against earlier versions stale (§8.1); commits the brief and the config
-  change together (§13.1)
-- `dismiss(id, reason)` — "looked at it, not worth scoring": moves a pending
-  candidate to `dismissed` (§7)
-- `submit_score(candidate_id, relevance, impact, feasibility, time_to_signal,
-  product_fit, impact_for_product, references)` — refuses without an approved
-  brief (§8.1); rejects scores outside 1–5; routes to `watching` below the
-  relevance gate (§9); stamps `brief_version`
-- `greenlight(id, notes?)` — also creates the POC branch
-- `reject(id, reason)` — updates the ledger, optional cooldown
-- `start_build_checkpoint(id, step, self_check: {on_track, resource_trend,
-  data_handling_note, deviation?})` — resume-state bookkeeping plus the
-  introspection self-report from §14; the agent does the actual coding with
-  its own tools
-- `abandon_poc(id, reason, discard_uncommitted?)` — stop work on a greenlit POC:
-  removes its worktree, **keeps its branch** (§13), and refuses while uncommitted
-  work exists in it, since that work exists nowhere else
-- `commit_ledger(note?)` — commit a triage pass once, at its end. Scoring,
-  dismissing, greenlighting and rejecting are not commit points (§13.1), so
-  without this their decisions wait for the next Collector run
-- `submit_score(...)` also takes an optional self-reported `scored_by`, and
-  verifies every cited reference before recording: a repo path that doesn't exist
-  or a URL answering 404 rejects the score; one that can't be checked is recorded
-  `unverified`
-- `report_outcome(id, status, evidence, summary, recommendation)`
-- `run_collector()` — same model-free scan the scheduled job runs, callable
-  ad hoc
+| | Network | Sees the repo |
+|---|---|---|
+| Install / fetch container | yes | no |
+| Builder's sandbox | no | yes |
 
-## 17. Packaging
+Exfiltration needs both at once, and neither container has both. Install-time
+code from a package (a `setup.py`, a build hook) runs with a network and nothing
+to leak; the package's own code later runs beside the repo with no way out. That
+is what makes routine work safe without asking a human.
 
-- `pip install teletran`
-- `teletran init` — scaffolds `poc-mas.yaml`, `poc-results/`, empty ledger in
-  the current repo.
-- `teletran serve` — runs the MCP server for an agent to connect to.
-- `teletran collect` — the model-free scanner; this is what an external
-  cron/Task Scheduler/GitHub Action invokes on whatever cadence the user's own
-  infra sets (Teletran does not manage scheduling itself).
-- `teletran configure` — stores credentials once per user rather than once per
-  repo, prompting without echoing. Optional: no credential is ever required.
-- `teletran reindex` — derives identifiers for entries collected before Teletran
-  recorded them, offline. Optional, and `collect` offers it only when it would
-  change something.
+- **Packages install automatically** (`install_packages`, and the plan's
+  `dependencies` before the build starts) as
+  `pip install --target /deps <names>`, in the same image as the sandbox so wheels
+  match. First, each name is looked up on PyPI and refused if it doesn't exist or
+  its first release is newer than `min_package_age_days`. Small models invent
+  plausible package names, and attackers register exactly those names
+  ("slopsquatting"). A refusal goes back to the Builder as a tool error. Every
+  install, with resolved versions, is recorded in the trace and in `report.md`.
+  `sandbox.packages: ask` puts installs back behind approval.
+- **Downloads from `fetch_domains` happen automatically** (`fetch`), into `.data/`.
+  Teletran makes the request itself, not a container: a download runs no code, and
+  what makes it risky is the URL, which the allow-list governs. Every hop, redirects
+  included, must be a public address on a listed host (or the one a person approved),
+  and the file is capped at `sandbox.max_download_mb`.
+  A URL is different from a package name: it is an arbitrary outbound message, and
+  a model steered by a hostile abstract could hide repo contents in a query string.
+  So the default list holds only hosts whose request logs an attacker can't read
+  (not `github.io`, for instance, and not URL shorteners).
+- **Everything else asks**: a download from any other host, or anything that
+  needs the network while the code runs, such as calling an API.
 
-## 18. Security & Secrets
+The ask path:
 
-- **Local/loopback only for v1.** `teletran serve` is not exposed over a
-  network. Its tool surface can create branches and commit to the repo, so
-  remote/multi-client MCP access is an explicit non-goal until there's a real
-  need for it — cheap to lock down now, expensive to retrofit later.
-- **No secrets in `poc-mas.yaml`.** The committed config holds only the *name*
-  of an environment variable to read a credential from (e.g.
-  `sources.github.token_env: GITHUB_TOKEN`), never the value itself. Collector
-  runs (local shell, cron, or CI) read the actual token from the environment
-  at runtime, so the config stays portable and safe to commit.
-- **Candidates carry normalised identifiers** (DOI, arXiv id, PMID) and dedup
-  matches on a shared one before falling back to the title, so the same work from
-  several venues is one candidate. Exact equality only, never similarity. A merge
-  freezes identity and keeps the other venue's sighting; `teletran reindex` fills
-  identifiers into older entries offline.
-- **Credentials resolve in three layers**, strongest first: a real environment
-  variable, then `<repo_root>/.env`, then a per-user config written by
-  `teletran configure`. What to watch is per repo and belongs in version control;
-  how to reach the APIs is per person and per machine, and one person watching
-  three repos should not be copying the same token three times. `configure`
-  prompts without echoing, so a key never reaches shell history, and lists what
-  each unset credential would buy. **No credential is ever required** — every
-  source runs without one or reports itself unconfigured.
-- **`.env` next to `poc-mas.yaml`.** Leaving every value to the shell means
-  re-exporting keys in each new terminal, which is friction that pushes people
-  toward pasting secrets into config instead. Teletran loads `<repo_root>/.env`
-  on `collect` and `serve`. A variable already set in the real environment wins,
-  so a one-off export or a CI secret beats a stale checked-out file. Only the
-  *names* a file supplied are ever echoed or logged — a value must never reach a
-  terminal, a log, or an agent's context. `serve` loads it silently, because
-  stdout is the MCP transport.
-- `teletran init` adds `.env` to `.gitignore` and writes a `.env.example`, as a
-  backstop: Teletran's own commits stage explicit paths only, but a human's
-  `git add -A` does not.
+1. The request is written to `poc-results/approvals/` and the POC moves to
+   `awaiting-approval`. LangGraph's `interrupt()` suspends that POC's graph thread;
+   other POCs carry on.
+2. A human runs `teletran approvals` to list requests and `teletran approve <id>`
+   or `teletran deny <id> --reason ...` to decide.
+3. On approval, the orchestrator performs the action. The next run (`teletran run`,
+   or `teletran build` alone) resumes the Builder with the result as that tool
+   call's answer; a denial resumes it with the reason. The request is keyed by its
+   tool call, so a resumed node that re-enters it never asks twice.
 
-## 19. Open Assumptions & Risks
+Runtime network access (an API the POC calls while it runs) can't be made
+repo-blind, because the code making the call is the code that sees the repo. It
+stays behind approval in every mode, and an approved request grants a single
+named host for that POC only. *Not yet built:* an approved runtime-network request is
+answered "approved, but unavailable", because granting one host needs a proxy in
+front of the sandbox. Backlog item `sandbox-runtime-network`.
 
-- Assumes the user's chosen agent speaks MCP. Solid on Claude today; variable
-  on the OpenAI side — treat as a risk to revisit, not a guarantee.
-- Quality of ranking still depends on the driving agent's judgment at scoring
-  time; Teletran can't sanity-check a bad score. The Product Brief (§8.1)
-  narrows this rather than removing it: the understanding every score is
-  grounded in is now explicit and human-verified, and the structured score
-  fields make thin reasoning visible — but a well-shaped score can still be
-  wrong.
-- **Collection has a relevance ceiling that scoring can't lift.** Keyword search
-  against general indexes dilutes niche domains, and filtering removes noise
-  without creating relevance. The brief raises the ceiling by supplying
-  specific, derived search terms, but for highly specialised products, papers
-  are likely a better source than code repositories (see §20).
-- Passive-only notification (§10) risks an unreviewed backlog if not paired
-  with user discipline; revisit if this proves true in practice.
+### 14.4 Budgets and kill criteria
 
-## 20. Future Extensions (explicitly out of scope for v1)
+The orchestrator stops a Builder when any of these is hit, records why, and goes
+to the Evaluator (or straight to `killed-early` for a hard limit):
+
+- wall-clock minutes (`budget_minutes`)
+- tool steps (`max_steps`)
+- Evaluator rounds (`max_eval_rounds`)
+- repeated identical tool calls (the same call with the same arguments three
+  times in a row: a small model stuck in a loop)
+
+The plan's `kill_criteria` are judged by the Evaluator between rounds.
+
+### 14.5 Known limit: the Builder writes the code its checks run
+
+A success check such as `python eval.py` runs a script the Builder may have
+written, so the Builder could make it pass without the idea working. Mitigations,
+none complete:
+
+- check commands come from the stored plan, never from the Builder
+- the Evaluator is shown the diff of every file a check touches and told to look
+  for checks weakened to pass
+- the Planner is told to prefer checks that compare against something the Builder
+  didn't write (a baseline, a known dataset, an existing test)
+
+This is the main reason a human should read `report.md` before promoting
+anything.
+
+## 15. Resume After Crash, Restart or Model Failure
+
+- **Execution state** is checkpointed by LangGraph after every node and every
+  Builder tool step (the tool loop is a subgraph, so one tool call is one
+  checkpoint). Thread ids are `cycle:<run-id>` for a run and `poc:<id>` for a POC,
+  so a POC suspended for approval or interrupted by a crash resumes on the next
+  `teletran run` from its last step rather than restarting.
+- **Ledger writes** happen through ops at the end of each node, so a crash never
+  leaves a half-written decision.
+- **The POC branch** is committed after each changed-files step, so the worktree
+  and the checkpoint agree on where the build was.
+- **Failure classification:**
+  - *Transient* (endpoint unreachable, model loading, timeout): retry with backoff
+    at the same step. A llama.cpp router that is still loading a model returns an
+    empty body, which is classified here.
+  - *Invalid output* (schema violation, refused by ops): one retry with the error
+    message appended. A second failure is a hard failure.
+  - *Budget exhausted*: not a crash; a normal `killed-early` or `inconclusive`.
+  - *Hard failure*: `needs-attention`, surfaced, never looped.
+
+`run-state.json` and `start_build_checkpoint` from revision 1 are retired.
+
+## 16. Operations Layer (replaces the MCP contract)
+
+Every write to the ledger goes through one module of plain functions, the ops
+layer, regardless of who calls it: an agent's node, the Selector, or a CLI
+command. Each function validates its input, enforces the same rules the MCP tools
+enforced (the brief gate, the 1–5 scale, the relevance gate, reference checks,
+scoreable statuses, id validation, the base-branch commit guard), and returns a
+typed result or raises a typed error the caller can show a model verbatim.
+
+| Operation | Called by |
+|---|---|
+| `submit_product_brief`, `approve_product_brief` | Profiler; `teletran brief approve` |
+| `dismiss`, `submit_score` | Reviewer |
+| `greenlight`, `reject`, `abandon_poc` | Selector; CLI |
+| `submit_plan` | Planner |
+| `request_external_action`, `decide_external_action` | Builder; `teletran approve` / `deny` |
+| `report_outcome` | Evaluator |
+| `commit_ledger` | Orchestrator, at the commit points in §13 |
+| `run_collector` | Scout; `teletran collect` |
+
+Read-side views (ranked table, watch list, pending, rubric, sources, repo
+profile, brief) are plain functions too. They are what agents' prompts are built
+from, and what `teletran status` prints.
+
+## 17. LLM Backend
+
+- **Transport:** the OpenAI-compatible `/v1/chat/completions` API, called with
+  `httpx` directly. No vendor SDK and no LangChain model wrapper, so the bytes
+  sent are the bytes recorded in the trace.
+- **Structured output:** every non-Builder role uses
+  `response_format: json_schema` generated from the role's Pydantic output model.
+  llama.cpp turns the schema into a grammar, so output that doesn't parse can't be
+  produced. The ops layer still validates the parsed result, since a grammar
+  guarantees shape, not sense.
+- **Tool calling:** the Builder and Profiler use the `tools` parameter. Verified
+  against the reference model: Gemma 4 26B-A4B through llama.cpp returns
+  well-formed `tool_calls`.
+- **Thinking:** set per role (`chat_template_kwargs.enable_thinking`). Measured on
+  the reference model for one small scoring call: about 13 s and 540 tokens with
+  thinking, about 1 s and 44 tokens without, both valid. Thinking tokens count
+  against `max_tokens`. With a 400-token budget, thinking consumed all of it and
+  produced no answer, so each role's `max_tokens` must cover both. The reasoning
+  text (`reasoning_content`) is recorded in the trace, where it is the most useful
+  debugging signal the system has.
+- **Per-role model:** any role can name a different `model` or `base_url`, so the
+  Builder can move to a stronger local or hosted model alone.
+- **Context:** each role's prompt is assembled to a token budget well inside the
+  server's context window (64k on the reference setup), with truncation rules per
+  input rather than one global cut.
+- **Health check:** `teletran llm check` verifies the endpoint, that the model id
+  exists, and that one schema-constrained call and one tool call both succeed.
+
+## 18. Observability
+
+The user's main complaint about revision 1 was that it was hard to track and
+debug. This section is what answers it.
+
+- **Traces.** Every run writes `poc-results/traces/<run-id>.jsonl`, one JSON
+  object per event: `ts`, `run_id`, `thread`, `node`, `role`, `candidate_id`,
+  `kind` (`llm_request`, `llm_response`, `tool_call`, `tool_result`,
+  `transition`, `ops_error`, `error`), and the payload. An LLM event records the
+  exact messages and parameters sent, the raw content, `reasoning_content`,
+  `tool_calls`, `finish_reason`, token usage and server timings. Large tool
+  outputs are recorded truncated, with their full length.
+- **`teletran trace <run-id>`** prints a readable timeline;
+  `--candidate <id>` filters to one candidate; `--full` shows prompts and
+  reasoning.
+- **State history.** LangGraph's checkpoint history lists every saved state of a
+  thread. `teletran replay <thread> --from <step>` re-runs from any saved state:
+  the way to test a prompt change against the exact input that went wrong.
+- **No hosted tracing service is required.** A self-hosted UI (Langfuse, for
+  example) can read the same events later; nothing depends on it.
+
+## 19. Evaluating the Agents
+
+Two different things are both called evaluation, and they stay separate in the
+code:
+
+- **The Evaluator agent** judges POCs: did this idea work?
+- **The evaluation harness** judges agents: is the Reviewer scoring sensibly? Is
+  the Planner writing checkable criteria?
+
+The harness is deliberately deferred until traces show a problem worth measuring
+(ImplementationPlan Phase 14). When it comes, it reads recorded traces rather than
+re-running agents, using G-Eval-style rubric scoring (DeepEval or similar), with a
+judge that is not the model being judged wherever possible. Gemma grading Gemma is
+weak evidence.
+
+**Second-opinion scoring has a fired trigger.** Backlog
+`agents-second-opinion-sampling` was deferred until "Teletran is driven
+unattended", which revision 2 now does. Its other argument, token cost, no longer
+applies on a local model, where the cost is wall-clock time. It belongs with the
+harness work, as the cheapest stability measure available.
+
+## 20. Packaging & CLI
+
+- `pip install teletran` (local checkout until published)
+- `teletran init` — scaffolds config, `poc-results/`, `.gitignore` rules for
+  `.env`, `traces/` and `.state/`, and `.env.example`
+- `teletran configure` — per-user credentials (unchanged)
+- `teletran llm check` — backend health check (§17)
+- `teletran brief draft` / `show` / `approve` — the Product Brief (§8.1)
+- `teletran collect` — the model-free Collector alone (unchanged)
+- `teletran run` — one full cycle: collect, review, select, and advance POCs.
+  This is what a scheduler calls
+- `teletran build` — advance the POCs alone (start, resume, resume after approval)
+  and evaluate what the Builder stopped on, building again what the Evaluator sends back
+- `teletran replan <id> --reason` — a revised plan for a planned POC (`plan.v<n>.yaml`)
+- `teletran status`, `teletran trace`, `teletran replay` — §10, §18
+- `teletran approvals`, `approve`, `deny` — §14.3
+- `teletran greenlight`, `reject`, `abandon`, `pause`, `resume` — §8
+- `teletran reindex` — unchanged
+- **Removed:** `teletran serve` and the MCP server (Phase 13h)
+
+## 21. Security & Secrets
+
+- No secrets in `poc-mas.yaml`: only the names of environment variables.
+  Credentials resolve from a real environment variable, then `<repo>/.env`, then
+  the per-user config, as before. `llm.api_key_env` follows the same rule.
+- Only credential *names* are ever printed or logged. Traces record LLM requests,
+  which never contain credentials: the API key travels in a header the trace
+  doesn't record.
+- **The sandbox gets no credentials.** No environment variables are passed into
+  the container, and the `.env` file is never mounted (it isn't in the worktree).
+- **Untrusted content reaches the model.** Candidate titles and abstracts come
+  from the internet and are placed into prompts. They are delimited and labelled
+  as data in every prompt. The real protection is structural: the Reviewer can
+  only write a score or a dismissal, and the Builder's only routes outside are a
+  repo-blind install/fetch container or a human's approval (§14.3), so an injected
+  instruction has nowhere useful to go.
+- Teletran's own commits stage explicit paths only.
+
+## 22. Open Assumptions & Risks
+
+- **The Builder is the weak role.** A 26B mixture-of-experts model with 4B active
+  parameters can triage and plan; long coding loops are where it is most likely to
+  fail. Mitigations: small plans, whole-file and exact-replace edits, hard step
+  limits, and a per-role model override. Treat early `inconclusive` rates as data
+  about the model, not the ideas.
+- **No human reads the ranked table before a build.** Selection quality rests on
+  the Reviewer and the brief. Caps bound the damage; the evaluation harness (§19)
+  is how it gets measured. Expect to tune `build_threshold`.
+- **Gaming the checks** (§14.5).
+- **Unread approvals stall POCs.** Passive notification may not be enough for
+  `awaiting-approval`; the first notification integration, if any, should be for
+  that.
+- **LangGraph's API changes often.** It is pinned to a minor version and confined
+  to the orchestrator module, so the agents and ops layer don't import it.
+- **Collection still has a relevance ceiling** that scoring can't lift; the brief
+  raises it by supplying specific terms, and research venues serve fields that
+  publish in journals.
+
+## 23. Future Extensions (out of scope for v1)
 
 - Portfolio mode (§11).
-- Active notification integrations (§10).
-- A richer memory backend behind `poc-results/` (the "memory palace" idea).
-- Auto-mode threshold tuning beyond a fixed conservative default.
-- **Symbol-level outlines** in the repo profile, as an optional
-  `teletran[structure]` extra using per-language tree-sitter grammar packages,
-  which ship their compiled grammar inside the wheel (verified for
-  `tree-sitter-python`; each further language to be checked before adoption).
-- **Companion MCP servers** for deeper semantic code navigation — e.g. Serena
-  (language-server-backed) or Repomix — documented as running *alongside*
-  Teletran, never as dependencies of it.
-- ~~**bioRxiv** and similar preprint servers as Collector sources~~ — shipped in
-  Phase 8b via Europe PMC, which aggregates PubMed, PMC, bioRxiv and medRxiv in
-  one keyless API, alongside OpenAlex and Semantic Scholar.
+- Notifications, starting with approvals (§10).
+- The agent evaluation harness and second-opinion scoring (§19).
+- Lessons fed back into review and planning (backlog `agents-lessons-rollup`).
+- Symbol outlines in the repo profile (backlog `agents-symbol-outlines`).
+- Concurrent POCs on hardware with more than one inference slot.

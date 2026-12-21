@@ -10,7 +10,7 @@ raised: 2026-09-20, while deciding whether Teletran needs a memory system
 ## Problem
 
 Nothing surfaces prior decisions. If a near-identical candidate was rejected
-eight months ago, or a similar POC was built and failed, the driving agent has no
+eight months ago, or a similar POC was built and failed, the Reviewer has no
 way to know short of reading the entire ledger — which nothing does, and which
 would cost more context than the triage itself.
 
@@ -30,9 +30,11 @@ status, its `decision_reason`, and **how long ago** that decision was made.
 
 ## Ruled out: embeddings and RAG
 
-- Embeddings need a model. Locally that is a heavyweight dependency in a package
-  whose defining property is that it never calls one; remotely it is another key
-  and the brief's contents leaving the machine.
+- Embeddings need a model. Revision 2 changed half of this argument: Teletran now
+  calls a local model, but a chat model is a poor embedder, so this would mean
+  serving a second, embedding model next to it, which on one GPU has a real
+  cost. The other two
+  arguments below were always the stronger ones, and they still hold.
 - The corpus is far too small to justify it. A year of daily runs is a few
   thousand short records — territory where keyword ranking is not a compromise
   but the better tool.

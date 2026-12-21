@@ -5,6 +5,259 @@ that introduced it, referenced in parentheses). Focused on the big blocks —
 design docs and phase completions — not every individual commit. Newest
 first.
 
+## Unreleased (`MAS-refactor` branch)
+
+- **`teletran revisit`.** The Evaluator's `revisit-later` now has a command behind
+  it. A POC that ended inconclusive, completed-fail or killed-early is built again
+  from the same plan, on a fresh branch from the base branch, with the full round
+  count. The earlier attempt is kept: its branch, its report as
+  `report.attempt<n>.md`, and a ledger record the new report lists. The Builder is
+  told how the last attempt ended, and gets the person's note.
+
+- **`teletran rebuild` and broken dependencies.** A person can send a
+  needs-attention POC back for one fresh Builder round, on a new thread carrying
+  their note and the Evaluator's last feedback. The round counts against
+  `max_eval_rounds`. The Builder's prompt now covers broken components: prove a
+  package imports, try at most two real fixes, never patch around it (seen live:
+  symlinks into /deps), still write the parts that don't depend on it, and report
+  the evidence.
+  - A new round starts from what is committed: links and small uncommitted files
+    a crashed round left behind are removed first, and the Builder is told. Seen
+    live: round 3's stub `EmbedSeg/` package was still on disk and shadowed the
+    installed one in round 4.
+  - `list_dir` and `read_file` no longer fail on a link made in the sandbox; it is
+    listed as a link and not followed.
+
+- **MCP retired (Phase 13h).** `mcp_server/`, `teletran serve`, the `mcp`
+  dependency and its one adapter test are gone, along with the views and the
+  helper only its resources used. Every rule was already tested through ops. The
+  package README is rewritten around `teletran run`: the cycle, what stays with a
+  person, reading the results, and the sandbox. Demo met: a clean install
+  ran a full cycle, collect through evaluate. It surfaced one bug: a symlink
+  the Builder made in the sandbox failed the POC's commit on a Windows host.
+  Symlinks are now left out of POC commits and reported.
+
+- **The Evaluator and reports (Phase 13g; PRD §6, §12.4, §14.4).** A built POC now
+  reaches an outcome. `teletran run` and `teletran build` build, evaluate, and build
+  again what the Evaluator sends back.
+  - Code runs each of the plan's checks in a fresh sandbox, exactly as written.
+    The Evaluator sees the real output, the Builder's account and the branch's diff
+    (the files the checks name first), and returns one schema-constrained verdict.
+  - Ops holds the verdict to the checks: no `completed-pass` over a failed or
+    weakened check, `killed-early` only with a kill criterion hit, `promote` only
+    after a pass, `retry` only with feedback and a round left. A refused verdict
+    gets one retry, then the POC goes `needs-attention`.
+  - A retry sends the POC back to the Builder: a new round with a fresh context
+    holding the feedback, up to `autonomy.max_eval_rounds`.
+  - An outcome writes `report.md` (each check's command, exit code and output,
+    weakened checks, kill criteria, earlier rounds, budget, versions), commits what
+    the checks wrote to the POC branch, and removes the worktree. The branch stays.
+  - The Planner and the Builder are told the sandbox's CPUs, memory and
+    per-command limit. Seen live: a check on 20 full-size frames timed out every time.
+  - `report_outcome`'s MCP tool is removed (13h retires MCP).
+
+- **Sandbox, Builder and the orchestrator (Phase 13f; PRD §13-15).** `teletran run`
+  now builds what it plans; `teletran build` advances POCs alone.
+  - The Builder's commands run in a Docker container per build: no network,
+    read-only root, only the worktree writable at `/work`, all capabilities
+    dropped, memory, CPU and PID limits, a timeout per command. `.deps/`, `.data/`
+    and `.git` are read-only inside it. `tests/sandbox` (`-m docker`) checks each
+    claim against a real engine.
+  - Packages install without asking, after a PyPI check that refuses a name that
+    doesn't exist or first appeared under `min_package_age_days` ago, in a
+    separate container that has the network and sees only `.deps/`. Torch comes
+    from the CPU index. Downloads from `fetch_domains` happen without asking;
+    anything else waits for `teletran approve` / `deny` (`teletran approvals`
+    lists them).
+  - LangGraph owns execution state: a SQLite checkpoint after every model call
+    and every tool batch, so a stopped build resumes at its last step;
+    `interrupt()` is the approval queue. Step, time and repeated-call limits are
+    enforced. The orchestrator commits each changed step to the POC branch, with
+    hooks off and the worktree's `.git` link checked first.
+  - `teletran replan <id> --reason` writes `plan.v<n>.yaml`. The Planner is now
+    told to measure quality against ground truth when the repo has it.
+  - Retired: `state.py`, `run-state.json`, `start_build_checkpoint` (and its MCP
+    tool), and the unused `tech_stack` and `reviewers` config fields.
+  - Live on the T4C clone: 30 Builder steps, five commits on the POC branch, and
+    a pause for model weights, after fixing a Hugging Face CDN redirect the
+    allow-list didn't cover.
+
+- **Selector, Planner and the new statuses (Phase 13e; PRD §8, §12.3).** After the
+  challenge, `teletran run` selects and plans.
+  - The Selector is code: `scored`, not stale, not in cooldown, and a weighted
+    *average* at or above `autonomy.build_threshold` (3.5 on the 1-5 scale), taken
+    in ranked order within `max_builds_per_cycle` (1) and `max_active_pocs` (2).
+    Every POC holding a worktree takes a slot, `needs-attention` included.
+  - The Planner, a read-only tool loop over the POC's worktree, stores
+    `poc-results/<id>/plan.yaml` through `submit_plan`. Ops refuses a check whose
+    exit code can't mean what it says (`||`, `;`, pipes, `&`, commands that can't
+    fail) and a dependency that isn't a PyPI name, listing every problem at once.
+    Plans are never overwritten; a revision is `plan.v<n>.yaml` with its reason.
+  - Statuses `planned` and `awaiting-approval`; `plan_path` replaces `prd_path`;
+    schema 4 → 5, and every save writes the current version. `POCRecord`, never
+    written, is gone.
+  - `teletran greenlight`, `reject --reason [--days N]`, `abandon`, `pause`,
+    `resume`; `status` shows autonomy, slots and live POCs. Greenlighting a live
+    POC is now refused. `.teletran/` ignores itself, so worktrees don't show in the
+    host repo's `git status`.
+  - Live on the T4C clone: cellseg_models (average 4.00) selected and planned in
+    10 tool calls. The plan's check is runnable but weak: a cell-count comparison
+    with the current pipeline rather than accuracy against masks.
+
+- **The Investigator and the Critic (Phase 13d′, part 2; PRD §9.3).** After
+  review, the top of the ranking is challenged before anything can be selected.
+  - The Investigator, a read-only tool loop, checks each top candidate's claims
+    with `fetch_page`, `repo_file` and `search`. A confirmed claim must cite a page
+    it fetched, and one confirmed on an independent source counts as corroboration.
+    It turns the methods a wrapper builds on into drill-down candidates: one level
+    deep, at most three each, and only from URLs a tool returned.
+  - `fetch_page` refuses non-http(s) URLs and any hop, redirects included, to a
+    private, loopback or link-local address, so a link in a README can't reach the
+    local model server or a cloud metadata endpoint.
+  - The Critic sees the top candidates and the dismissals together and returns
+    typed objections. Each must quote facts it was shown; ops drops one that
+    doesn't. `review.critic_rounds` (default 1, or `teletran run --critic-rounds`)
+    bounds the Critic ⇄ Investigator loop, which ends early when a round has no
+    significant objection or asks for no evidence.
+  - Only the Reviewer scores: it reopens each candidate objected to, answers every
+    objection, and decides again. Each objection keeps its outcome and the
+    standing before and after.
+  - Four live runs on the T4C clone shaped it. The Critic's best catch: Tui's score
+    claimed a learned mitosis detector, but the Investigator had read its code and
+    found geometric rules (16.5 → 12.0). Fixed along the way:
+    - `fetch_page` failed on every gzip page.
+    - A repo's own README was marked an independent source.
+    - Drill-down added a paper's own repo as a method it "builds on".
+    - The Critic ran out of tokens while reasoning (budget 6000 → 16000).
+    - Two investigations browsed past their step limit and lost their findings; a
+      tool loop's last call can now only finish.
+    - Read dismissals, the Critic used "no code" dismissals as precedent to argue
+      for more of them. Dismissals now need a `dismiss_category`, and none is "no
+      code"; the rescore put the wrongly dismissed paper back.
+- **Evidence before scores (Phase 13d′, part 1).** The first live run's top three
+  were zero-star repos the owner dismissed on sight: a portfolio piece ("integration,
+  not independent authorship"), a Kaggle archive ("not runnable by third parties"),
+  and a one-day code dump that wraps the tracker the product already uses. The
+  Reviewer had seen one-line descriptions. Now:
+  - `collector/evidence.py` gathers, without a model, each candidate's repo facts
+    (traction, activity, notebook share, top-level files, README, dependencies; for
+    a paper, the code it links to) and whether a paper is peer-reviewed.
+  - The Reviewer classifies `kind`, `underlying_methods` and `evidence_level`, and
+    ops caps impact and feasibility by what the evidence supports (PRD §9.2),
+    recording each cap on the score. Peer review alone is not corroboration.
+  - The GitHub source never drops its star floor; it widens the window instead.
+  - Both GitHub sources default to `GITHUB_TOKEN`. A loaded token used to be
+    ignored unless the config named it, so runs searched at a third of the rate.
+  - `TELETRAN_CONTACT_EMAIL` is gone: nothing read it.
+- **Tests cut from 362 to 271, kept by necessity rather than coverage.** A test now
+  earns its place by protecting a rule of ours, a bug that happened, an API quirk we
+  encoded, or a security boundary (ImplementationPlan §4). Removed: tests of library
+  behaviour (YAML and pydantic round trips, dotenv, typer output), trivial plumbing,
+  the retired checkpoint mechanism, MCP formatting, and the same rule tested in up to
+  seven places through the MCP adapter. Each remaining rule is one table-driven test
+  called through ops, in folders by contract (`core`, `rules`, `collector`,
+  `agents`) rather than by the phase that added it. `tests/live/` holds two
+  `-m llm` checks against the real model, skipped by default. Coverage went from 86%
+  to 80%; every line no longer reached is MCP-only, retired, or a pass-through.
+  - Writing one test per rule found a bug: with a shell variable overriding a
+    `.env` value, `load_credentials` still reported the name as loaded from
+    "repo .env". It now reports only what it actually loaded, and tells its own
+    earlier loads from a real environment variable by the value.
+- **Phase 13c — the Reviewer, `teletran run` and `teletran status`.** `run`
+  collects, then reviews every pending candidate and every score that predates
+  the current brief, unattended, and commits the ledger once at the end. Each
+  review is one schema-constrained call whose analysis field comes before the
+  numbers, because with thinking off that field is the only reasoning the model
+  does. The result goes through ops; a refusal, such as a citation that doesn't
+  resolve, is shown to the model once, and a second refusal leaves the candidate
+  pending for the next run. Re-scores don't offer dismissal, since ops allows
+  dismissal only from pending. Candidate text is fenced and labelled untrusted.
+  `status` shows the brief, the ledger by status and the ranked table.
+  LangGraph is deferred to 13f: collect → review is a straight line whose resume
+  point is the ledger, so a graph would add nothing yet.
+  - Smoke run on a shallow copy of the T4C clone: 21 fetched, 14 new, 8 reviewed in
+    2 min 11 s with no failures (4 dismissed with sensible reasons, 3 scored, 1
+    watched). The top pick, a lineage tracker with expert-correctable divisions,
+    was matched to the repo's own "heuristic false-mitosis filter" gap. The run
+    also showed model calls weren't tagged with their candidate, so
+    `trace --candidate` missed them; fixed.
+- **Phase 13d — the Profiler, and `teletran trace`.** `teletran brief draft`
+  runs the first agent: a bounded tool loop over read-only repo tools (`list_dir`,
+  `read_file`, `search`, all held inside the repo, with `.git` and secrets files
+  refused), `ask_human` for a terminal interview per `brief.interview`, and
+  `submit_brief`, which goes through ops and is refused if it cites a source the
+  Profiler never opened. Interview answers are recorded verbatim. `brief show`
+  and `brief approve` complete the gate. The tool loop, which the Builder will
+  reuse, caps steps, nudges a model that answers in prose, warns on three
+  identical calls in a row and near the context or step limit, and holds every
+  note until the tool results are in, because a message wedged between a tool
+  call and its result breaks the chat template. `teletran trace` prints a run as a
+  timeline, or with `--full`, every prompt, reasoning trace and tool result.
+  - First live run, on a local clone of the T4C aneuploidy repo with no
+    interview: 13 steps in 2 min 42 s, 10 files read, peak context 38k of 64k
+    tokens, and a draft naming the actual stack (Cellpose-SAM, Trackastra, AWS
+    Batch on A10G) and the repo's own open problems. Its exclusions were too broad
+    ("deep learning for medical imaging" would have filtered out the most
+    relevant work), so the prompt now explains that exclusions are a hard filter.
+- **Phase 13b — the LLM client and run traces.** `llm/client.py` calls any
+  OpenAI-compatible endpoint with `httpx` directly, so the traced request is the
+  request sent. It sends a Pydantic model's schema as `response_format` and
+  validates the reply against the same model, retrying once with the validation
+  error; sets thinking per role; retries transient failures, including the empty
+  body a llama.cpp router returns while loading; and turns a reply that thinking
+  cut off at `max_tokens` into an error naming the setting to change. `trace.py`
+  writes one JSONL file per run under `poc-results/traces/`, gitignored from
+  inside its own directory so `commit_ledger` can never stage it. Config gains an
+  `llm:` section with per-role overrides; configs without one load unchanged.
+  `teletran llm check` verifies the model, structured output and tool calling.
+  Against the reference server, all three passed; a first call after idle took
+  39 s while the router reloaded the model.
+- **Phase 13a — the operations layer.** Every rule the MCP tools enforced (the
+  brief gate, the 1–5 scale, the relevance gate, reference checks, scoreable
+  statuses, id validation, the base-branch commit guard) now lives in `ops.py` as
+  plain functions that return typed results and raise `OpsError` with a message fit
+  to show a model. The read side moved the same way into `views.py`. The MCP tools
+  and resources are now adapters of a few lines each, kept until Phase 13h so
+  revision-1 clients keep working. Behaviour is unchanged: the existing 321 tests
+  pass, with one monkeypatch retargeted, and `test_ops.py` adds 12 tests that call
+  ops directly.
+- **PRD revision 2: a multi-agent system on a local model replaces MCP.**
+  Teletran stops being a server an external agent drives and becomes the agent
+  system itself, with Profiler, Scout, Reviewer, Planner, Builder and Evaluator
+  roles running on a local model through any OpenAI-compatible endpoint
+  (llama.cpp by default). Four trial rounds showed the costs of revision 1:
+  nothing happened unattended past collection, and `report_outcome` never ran
+  once; a wrong score couldn't be traced, because prompts and reasoning lived in
+  a third-party client; and guardrails were advisory, because Teletran had no
+  control over the agent's process.
+  - *Pattern:* a code-driven state machine over the ledger, with specialist
+    agents and LangGraph routing on `status`. Group chat and LLM-supervisor
+    designs were considered and rejected for a small local model.
+  - *No per-candidate human gate.* Deterministic selection, throughput caps,
+    enforced budgets and a kill switch replace it. The Product Brief stays a
+    human gate.
+  - *Two kinds of state, two owners:* the ledger stays the committed domain
+    record; LangGraph's checkpointer holds execution state only and replaces
+    `run-state.json`, its `interrupt()` is the approval queue, and its state
+    history is replay.
+  - *An enforced sandbox:* the Builder runs in Docker with no network, a
+    read-only root and only its worktree mounted, and has no git tool. Verified on
+    the reference machine. Packages and downloads from listed hosts come through a
+    second container that has a network but can't see the repo, so routine
+    installs need no approval; anything else asks.
+  - *Observability as a requirement:* every prompt, response, reasoning trace and
+    tool call goes to a JSONL trace per run.
+  - Verified against the reference backend (Gemma 4 26B-A4B on llama.cpp):
+    schema-constrained output and tool calling both work, and thinking has to be
+    budgeted in `max_tokens`. With 400 tokens it consumed the whole budget and
+    returned nothing.
+  - The implementation plan sequences the migration as Phase 13a–h, Reviewer
+    first and Builder last, with agent evaluation (G-Eval/DeepEval) deferred to
+    Phase 14 until traces show what to measure.
+  - Backlog: the two MCP documentation items are removed; `mcp-*` items are
+    renamed `agents-*` and updated; second-opinion scoring's "runs unattended"
+    trigger is recorded as fired.
+
 ## 2026-09-20
 
 - **Phase 12 — one work, one candidate.** Four paper venues can return the same
