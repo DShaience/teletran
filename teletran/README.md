@@ -6,10 +6,35 @@ experiment (a POC), builds it in a sandbox on its own branch, runs the checks th
 plan fixed in advance, and writes up what happened. It runs unattended, on a local
 model, as a multi-agent system.
 
+```mermaid
+flowchart LR
+    src["Papers, repos,<br/>issues, discussion"] --> C["Collector<br/><i>no model</i>"]
+    C --> R["Reviewer<br/>scores against the brief"]
+    R --> IC["Investigator + Critic<br/>check the top of the ranking"]
+    IC -->|objections| R
+    IC --> S["Selector<br/><i>plain code</i>"]
+    S --> P["Planner<br/>hypothesis + success checks"]
+    P --> B
+
+    subgraph sandbox["Docker sandbox, no network"]
+        B["Builder"]
+    end
+
+    B -->|built| E["Evaluator<br/>runs the checks"]
+    E -->|retry, with feedback| B
+    E --> rep["report.md"]
+
+    you(["You"]) -.->|approve| brief[/"Product Brief"/]
+    brief -.-> R
+    fetch["Fetcher container<br/>PyPI + trusted hosts"] -.->|packages, downloads| sandbox
+    you -.->|approve anything else| fetch
+    B -.->|a commit per step| branch[("POC branch<br/>the code")]
+    rep --> ledger[("poc-results/ on the base branch<br/>ledger, plans, reports")]
 ```
-Collector ─► Reviewer ─► Investigator ⇄ Critic ─► Selector ─► Planner ─► Builder ⇄ Evaluator ─► report.md
-(no model)   (scores)    (checks claims)          (code)      (plan)     (sandbox)  (verdict)
-```
+
+Every role except the Collector and the Selector is an agent on a local model
+(llama.cpp by default; each role can use its own). Solid arrows are the cycle;
+dotted ones are what feeds it and where its output lands.
 
 - **The Collector** searches the configured sources. It uses no model.
 - **The Reviewer** dismisses or scores each new candidate against your Product
